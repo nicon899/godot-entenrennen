@@ -3,6 +3,13 @@ extends Node3D
 const TrackBuilderScript = preload("res://scripts/race/track_builder.gd")
 const RacerScript = preload("res://scripts/gameplay/racer.gd")
 
+const EXTRA_AI_NAMES: Array[String] = [
+	"Graf Schnabel",
+	"Turbo-Tilda",
+	"Käpt'n Platsch",
+	"Nixe Nelli",
+]
+
 @onready var hud = $RaceHUD
 @onready var camera: Camera3D = $ChaseCamera
 
@@ -15,7 +22,6 @@ var _projectiles_root: Node3D
 var _countdown_timer: float = 3.5
 var _race_running: bool = false
 var _race_time: float = 0.0
-var _results: Array = []
 var _paused: bool = false
 
 
@@ -46,49 +52,54 @@ func _spawn_racers(track_data) -> void:
 
 	var player_duck = GameData.get_selected_duck()
 	var player_boat = GameData.get_selected_boat()
+	var ai_cfg := GameData.get_selected_ai_config()
 
-	# Build roster: player + 3 AI ducks
+	# Build 12-racer roster: Player + 11 AI ducks
 	var roster: Array[Dictionary] = [
-		{"is_player": true, "duck": player_duck, "boat": player_boat}
+		{"is_player": true, "duck": player_duck, "boat": player_boat, "name": player_duck.display_name}
 	]
 
-	var ai_ducks: Array = []
+	var other_ducks: Array = []
 	for d in GameData.ducks:
 		if d.id != player_duck.id:
-			ai_ducks.append(d)
+			other_ducks.append(d)
 
-	for i in range(3):
-		var ai_duck = ai_ducks[i % ai_ducks.size()]
+	var ai_count := GameData.TOTAL_RACERS - 1
+	for i in range(ai_count):
+		var ai_duck = other_ducks[i % other_ducks.size()]
 		var ai_boat = GameData.boats[(GameData.selected_boat_index + i + 1) % GameData.boats.size()]
-		roster.append({"is_player": false, "duck": ai_duck, "boat": ai_boat})
+		var ai_name: String = ai_duck.display_name
+		if i >= other_ducks.size():
+			ai_name = EXTRA_AI_NAMES[(i - other_ducks.size()) % EXTRA_AI_NAMES.size()]
+		roster.append({"is_player": false, "duck": ai_duck, "boat": ai_boat, "name": ai_name})
 
-	# Place on 2x2 starting grid just behind start line
-	var grid_offsets: Array[Vector2] = [
-		Vector2(-2.6, -4.5),
-		Vector2(2.6, -4.5),
-		Vector2(-2.6, -9.5),
-		Vector2(2.6, -9.5),
-	]
-
+	# Place 12 boats in a 3-wide x 4-row starting grid behind start line
+	var col_xs: Array[float] = [-4.6, 0.0, 4.6]
 	for idx in range(roster.size()):
 		var entry := roster[idx]
 		var racer := RacerScript.new()
-		racer.setup(entry["is_player"], entry["duck"], entry["boat"], _track_curve, track_data.track_width, _projectiles_root)
+		racer.setup(entry["is_player"], entry["duck"], entry["boat"], track_data, _track_curve, _projectiles_root, ai_cfg, entry["name"])
 		racers_root.add_child(racer)
 
-		var back_dist := fmod(_track_length + grid_offsets[idx].y, _track_length)
+		var row := idx / 3
+		var col := idx % 3
+		var lateral_x := col_xs[col]
+		var back_z := -5.0 - float(row) * 5.2
+
+		var back_dist := fmod(_track_length + back_z, _track_length)
 		var pos := _track_curve.sample_baked(back_dist)
 		var look_pos := _track_curve.sample_baked(fmod(back_dist + 4.0, _track_length))
 		var forward := (look_pos - pos).normalized()
 		var right := forward.cross(Vector3.UP).normalized()
 
-		var spawn_pos := pos + right * grid_offsets[idx].x
+		var spawn_pos := pos + right * lateral_x
 		spawn_pos.y = 0.0
 		racer.look_at_from_position(spawn_pos, spawn_pos + forward, Vector3.UP)
 
 		racer.lap_changed.connect(_on_racer_lap_changed)
 		racer.finished_race.connect(_on_racer_finished)
 		racer.status_event.connect(_on_racer_status_event)
+		racer.special_triggered.connect(_on_racer_special_triggered)
 
 		_racers.append(racer)
 		if entry["is_player"]:
@@ -132,7 +143,7 @@ func _start_race() -> void:
 		r.race_started = true
 	if hud:
 		hud.hide_countdown()
-		hud.show_event_banner("AUF DIE PLAETZE - LOS!", Color(0.25, 0.95, 0.45))
+		hud.show_event_banner("Los geht's!", Color(0.32, 0.96, 0.50))
 
 
 func _update_placements() -> void:
@@ -167,14 +178,14 @@ func _update_camera(delta: float) -> void:
 
 	var boost_pull := 0.0
 	var target_fov := 68.0
-	if _player_racer.special_timer > 0.0:
-		boost_pull = 1.6
-		target_fov = 82.0
-	elif _player_racer.nitro_timer > 0.0:
-		boost_pull = 1.0
+	if _player_racer.double_speed_timer > 0.0:
+		boost_pull = 1.8
+		target_fov = 83.0
+	elif _player_racer.nitro_timer > 0.0 or _player_racer.unstoppable_timer > 0.0:
+		boost_pull = 1.1
 		target_fov = 76.0
 
-	var desired_pos: Vector3 = _player_racer.global_position + back * (9.2 + boost_pull) + Vector3(0, 4.6, 0)
+	var desired_pos: Vector3 = _player_racer.global_position + back * (9.4 + boost_pull) + Vector3(0, 4.7, 0)
 	camera.global_position = camera.global_position.lerp(desired_pos, minf(1.0, delta * 7.5))
 
 	var look_target: Vector3 = _player_racer.global_position - back * 4.0 + Vector3(0, 1.3, 0)
@@ -191,17 +202,101 @@ func _update_hud() -> void:
 	hud.update_state(_player_racer, _racers.size(), _race_time)
 
 
+# --- Global Special Powers Handler ---
+
+func _on_racer_special_triggered(caster, special_id: String) -> void:
+	_update_placements()
+
+	match special_id:
+		"swap_place":
+			_execute_place_swap(caster)
+		"mini_rivals":
+			for r in _racers:
+				if r != caster and not r.finished:
+					r.apply_mini_curse(10.0)
+			if caster == _player_racer and hud:
+				hud.show_event_banner("Mini-Quak!", Color(1.0, 0.85, 0.2))
+		"shockwave":
+			for r in _racers:
+				if r == caster or r.finished:
+					continue
+				if caster.global_position.distance_to(r.global_position) <= 28.0:
+					r.trigger_stun("Plattsch!", "shockwave")
+			if caster == _player_racer and hud:
+				hud.show_event_banner("Quak-Welle!", Color(1.0, 0.78, 0.18))
+
+
+func _execute_place_swap(caster) -> void:
+	if caster.placement <= 1:
+		caster.nitro_timer = maxf(caster.nitro_timer, 5.0)
+		if caster == _player_racer and hud:
+			hud.show_event_banner("Spitzen-Turbo!", Color(1.0, 0.88, 0.2))
+		return
+
+	# Check if ANY duck is already in the final lap (or finished)
+	var anyone_on_last_lap := false
+	for r in _racers:
+		if r.finished or r.current_lap >= GameData.TOTAL_LAPS:
+			anyone_on_last_lap = true
+			break
+
+	var target_place: int = (caster.placement - 1) if anyone_on_last_lap else 1
+	var target = null
+	for r in _racers:
+		if r.placement == target_place and not r.finished:
+			target = r
+			break
+
+	if target == null or target == caster:
+		caster.nitro_timer = maxf(caster.nitro_timer, 5.0)
+		return
+
+	# Swap positions, rotations, and lap/progress state
+	var tmp_pos: Vector3 = caster.global_position
+	var tmp_rot: Vector3 = caster.rotation
+	var tmp_lap: int = caster.current_lap
+	var tmp_prog: float = caster.track_progress
+	var tmp_prev: float = caster._prev_track_t
+	var tmp_half: bool = caster._passed_halfway
+	var tmp_tot: float = caster.total_progress
+
+	caster.global_position = target.global_position
+	caster.rotation = target.rotation
+	caster.current_lap = target.current_lap
+	caster.track_progress = target.track_progress
+	caster._prev_track_t = target._prev_track_t
+	caster._passed_halfway = target._passed_halfway
+	caster.total_progress = target.total_progress
+
+	target.global_position = tmp_pos
+	target.rotation = tmp_rot
+	target.current_lap = tmp_lap
+	target.track_progress = tmp_prog
+	target._prev_track_t = tmp_prev
+	target._passed_halfway = tmp_half
+	target.total_progress = tmp_tot
+
+	_update_placements()
+
+	if hud:
+		if caster == _player_racer:
+			hud.show_event_banner("Platz-Tausch!", Color(1.0, 0.86, 0.18))
+			_snap_camera_to_player()
+		elif target == _player_racer:
+			hud.show_event_banner("Getauscht!", Color(1.0, 0.40, 0.40))
+			_snap_camera_to_player()
+
+
 func _on_racer_lap_changed(racer, new_lap: int) -> void:
 	if racer == _player_racer and hud:
 		if new_lap == GameData.TOTAL_LAPS:
-			hud.show_event_banner("LETZTE RUNDE!", Color(1.0, 0.82, 0.15))
+			hud.show_event_banner("Letzte Runde!", Color(1.0, 0.84, 0.16))
 		else:
-			hud.show_event_banner("RUNDE %d / %d" % [new_lap, GameData.TOTAL_LAPS], Color(0.4, 0.9, 1.0))
+			hud.show_event_banner("Runde %d" % new_lap, Color(0.45, 0.92, 1.0))
 
 
 func _on_racer_finished(racer) -> void:
 	racer.finish_time = _race_time
-	_results.append(racer)
 	if racer == _player_racer and hud:
 		_update_placements()
 		hud.show_finish_screen(_player_racer.placement, _race_time, _racers)
@@ -210,10 +305,10 @@ func _on_racer_finished(racer) -> void:
 func _on_racer_status_event(racer, message: String) -> void:
 	if racer == _player_racer and hud:
 		var col := Color(1.0, 0.88, 0.2)
-		if message.contains("-3s"):
-			col = Color(1.0, 0.3, 0.3)
-		elif message.contains("NITRO"):
-			col = Color(0.25, 0.92, 1.0)
+		if message in ["Autsch!", "Plattsch!", "Mini-Quak!", "Getauscht!"]:
+			col = Color(1.0, 0.36, 0.36)
+		elif message in ["Nitro!", "Juhu!"]:
+			col = Color(0.28, 0.94, 1.0)
 		hud.show_event_banner(message, col)
 
 

@@ -98,10 +98,12 @@ func _process(delta: float) -> void:
 
 
 func _on_body_entered(body: Node3D) -> void:
+	if body.has_method("is_ignoring_obstacles") and body.is_ignoring_obstacles():
+		return
 	if body.has_method("trigger_stun"):
 		# Slight push away so boat does not sit inside obstacle
 		var push_dir := body.global_position - global_position
 		push_dir.y = 0.0
 		if push_dir.length() > 0.01:
-			body.global_position += push_dir.normalized() * 0.8
-		body.trigger_stun("Hindernis gerammt!")
+			body.global_position += push_dir.normalized() * 0.9
+		body.trigger_stun("Autsch!", "obstacle")

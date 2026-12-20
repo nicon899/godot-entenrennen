@@ -87,7 +87,7 @@ func _on_body_entered(body: Node3D) -> void:
 	if body == shooter:
 		return
 	if body.has_method("trigger_stun"):
-		body.trigger_stun("Abgeschossen!")
+		body.trigger_stun("Plattsch!")
 		queue_free()
 
 

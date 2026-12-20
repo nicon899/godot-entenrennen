@@ -13,6 +13,7 @@ var _base_y: float = 1.15
 
 
 func _ready() -> void:
+	add_to_group("soap_bubbles")
 	collision_layer = 4
 	collision_mask = 1
 	_bob_phase = randf() * TAU
@@ -20,6 +21,19 @@ func _ready() -> void:
 
 	_build_visual()
 	body_entered.connect(_on_body_entered)
+
+
+func is_active() -> bool:
+	return _active
+
+
+func collect_by(body: Node3D) -> void:
+	if not _active:
+		return
+	if body.has_method("collect_soap_bubble"):
+		body.collect_soap_bubble(GameData.BUBBLE_ENERGY_GAIN)
+		_set_active(false)
+		_respawn_timer = RESPAWN_TIME
 
 
 func _build_visual() -> void:

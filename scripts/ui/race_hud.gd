@@ -4,14 +4,24 @@ signal restart_requested
 signal menu_requested
 signal resume_requested
 
+const COL_NAVY := Color(0.08, 0.17, 0.30)
+const COL_CARD := Color(0.98, 0.97, 0.93, 0.96)
+const COL_CARD_BORDER := Color(0.84, 0.80, 0.70)
+const COL_GOLD := Color(1.0, 0.80, 0.14)
+const COL_GOLD_DARK := Color(0.84, 0.54, 0.05)
+const COL_OCEAN := Color(0.10, 0.56, 0.84)
+const COL_OCEAN_DARK := Color(0.06, 0.38, 0.62)
+
 var _track_label: Label
 var _lap_label: Label
 var _time_label: Label
 var _place_label: Label
-var _speed_label: Label
+var _total_label: Label
+var _surface_label: Label
+
 var _energy_bar: ProgressBar
-var _energy_text: Label
-var _ability_status_label: Label
+var _energy_fill_style: StyleBoxFlat
+var _active_badge: Label
 var _nitro_hint: Label
 var _shoot_hint: Label
 var _special_hint: Label
@@ -19,13 +29,12 @@ var _special_hint: Label
 var _countdown_label: Label
 var _event_label: Label
 var _event_timer: float = 0.0
+var _pulse_time: float = 0.0
 
 var _pause_panel: PanelContainer
 var _finish_panel: PanelContainer
 var _finish_title: Label
 var _finish_list: Label
-
-var _energy_fill_style: StyleBoxFlat
 
 
 func _ready() -> void:
@@ -34,6 +43,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_pulse_time += delta
 	if _pause_panel and _pause_panel.visible and Input.is_action_just_pressed("pause_race"):
 		emit_signal("resume_requested")
 		return
@@ -41,8 +51,8 @@ func _process(delta: float) -> void:
 		_event_timer -= delta
 		if _event_timer <= 0.0:
 			_event_label.visible = false
-		elif _event_timer < 0.5:
-			_event_label.modulate.a = _event_timer / 0.5
+		elif _event_timer < 0.45:
+			_event_label.modulate.a = _event_timer / 0.45
 
 
 func _build_ui() -> void:
@@ -51,197 +61,197 @@ func _build_ui() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	# --- Top-Left Info Box ---
-	var top_left := _make_panel(Color(0.06, 0.14, 0.24, 0.78))
-	top_left.position = Vector2(20, 18)
+	# --- Top-Left: Lap & Time ---
+	var top_left := _make_pill(Color(0.08, 0.17, 0.30, 0.80), Color(0.20, 0.38, 0.58, 0.9), 16, 18, 10)
+	top_left.position = Vector2(22, 18)
 	root.add_child(top_left)
 
 	var tl_vbox := VBoxContainer.new()
+	tl_vbox.add_theme_constant_override("separation", 2)
 	top_left.add_child(tl_vbox)
 
-	_track_label = _make_label("Ententeich-Rundkurs", 18, Color(0.7, 0.92, 1.0))
-	_lap_label = _make_label("Runde 1 / 3", 28, Color.WHITE)
-	_time_label = _make_label("Zeit: 00:00.0", 20, Color(0.95, 0.95, 0.85))
+	_track_label = _make_outline_label("Entensee-Lagune", 13, Color(0.75, 0.92, 1.0), 2)
+	_lap_label = _make_outline_label("Runde 1 / 3", 24, Color.WHITE, 4)
+	_time_label = _make_outline_label("00:00", 16, Color(0.95, 0.94, 0.86), 2)
 	tl_vbox.add_child(_track_label)
 	tl_vbox.add_child(_lap_label)
 	tl_vbox.add_child(_time_label)
 
-	# --- Top-Right Placement & Speed ---
-	var top_right := _make_panel(Color(0.06, 0.14, 0.24, 0.78))
-	top_right.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	top_right.offset_left = -220
-	top_right.offset_top = 18
-	top_right.offset_right = -20
-	top_right.offset_bottom = 118
-	root.add_child(top_right)
-
+	# --- Top-Right: Big Arcade Placement ---
 	var tr_vbox := VBoxContainer.new()
-	top_right.add_child(tr_vbox)
+	tr_vbox.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	tr_vbox.offset_left = -220
+	tr_vbox.offset_top = 14
+	tr_vbox.offset_right = -24
+	tr_vbox.offset_bottom = 130
+	tr_vbox.add_theme_constant_override("separation", 0)
+	root.add_child(tr_vbox)
 
-	_place_label = _make_label("1. / 4", 36, Color(1.0, 0.86, 0.18))
-	_place_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_speed_label = _make_label("0 km/h", 20, Color(0.85, 0.96, 1.0))
-	_speed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	tr_vbox.add_child(_place_label)
-	tr_vbox.add_child(_speed_label)
+	var place_row := HBoxContainer.new()
+	place_row.alignment = BoxContainer.ALIGNMENT_END
+	place_row.add_theme_constant_override("separation", 4)
+	tr_vbox.add_child(place_row)
 
-	# --- Bottom-Center Energy Bar & Ability Hints ---
-	var bottom_panel := _make_panel(Color(0.06, 0.14, 0.24, 0.84))
-	bottom_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	bottom_panel.offset_left = -290
-	bottom_panel.offset_right = 290
-	bottom_panel.offset_top = -132
-	bottom_panel.offset_bottom = -16
-	root.add_child(bottom_panel)
+	_place_label = _make_outline_label("1.", 56, COL_GOLD, 8)
+	_total_label = _make_outline_label("/ 12", 24, Color(0.92, 0.96, 1.0), 5)
+	_total_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	place_row.add_child(_place_label)
+	place_row.add_child(_total_label)
 
-	var bot_vbox := VBoxContainer.new()
-	bot_vbox.add_theme_constant_override("separation", 6)
-	bottom_panel.add_child(bot_vbox)
+	_surface_label = _make_outline_label("", 17, Color(0.35, 0.96, 1.0), 4)
+	_surface_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	tr_vbox.add_child(_surface_label)
 
-	var bar_header := HBoxContainer.new()
-	bot_vbox.add_child(bar_header)
+	# --- Bottom-Center: Clean Energy Bar & Action Pills ---
+	var bot_holder := VBoxContainer.new()
+	bot_holder.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	bot_holder.offset_left = -255
+	bot_holder.offset_right = 255
+	bot_holder.offset_top = -114
+	bot_holder.offset_bottom = -16
+	bot_holder.add_theme_constant_override("separation", 6)
+	root.add_child(bot_holder)
 
-	_energy_text = _make_label("ENERGIE: 0%", 18, Color(0.75, 0.95, 1.0))
-	_energy_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bar_header.add_child(_energy_text)
+	_active_badge = _make_outline_label("", 18, COL_GOLD, 4)
+	_active_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bot_holder.add_child(_active_badge)
 
-	_ability_status_label = _make_label("", 18, Color(1.0, 0.88, 0.2))
-	_ability_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	bar_header.add_child(_ability_status_label)
+	var bar_card := _make_pill(Color(0.08, 0.17, 0.30, 0.82), Color(0.24, 0.44, 0.66, 0.9), 16, 14, 10)
+	bot_holder.add_child(bar_card)
+
+	var bar_vbox := VBoxContainer.new()
+	bar_vbox.add_theme_constant_override("separation", 7)
+	bar_card.add_child(bar_vbox)
 
 	_energy_bar = ProgressBar.new()
 	_energy_bar.min_value = 0.0
 	_energy_bar.max_value = GameData.MAX_ENERGY
 	_energy_bar.value = 0.0
 	_energy_bar.show_percentage = false
-	_energy_bar.custom_minimum_size = Vector2(0, 26)
+	_energy_bar.custom_minimum_size = Vector2(0, 20)
 
 	var bg_style := StyleBoxFlat.new()
-	bg_style.bg_color = Color(0.12, 0.18, 0.28)
-	bg_style.corner_radius_top_left = 8
-	bg_style.corner_radius_top_right = 8
-	bg_style.corner_radius_bottom_left = 8
-	bg_style.corner_radius_bottom_right = 8
+	bg_style.bg_color = Color(0.05, 0.11, 0.20)
+	bg_style.corner_radius_top_left = 10
+	bg_style.corner_radius_top_right = 10
+	bg_style.corner_radius_bottom_left = 10
+	bg_style.corner_radius_bottom_right = 10
 	_energy_bar.add_theme_stylebox_override("background", bg_style)
 
 	_energy_fill_style = StyleBoxFlat.new()
-	_energy_fill_style.bg_color = Color(0.22, 0.78, 1.0)
-	_energy_fill_style.corner_radius_top_left = 8
-	_energy_fill_style.corner_radius_top_right = 8
-	_energy_fill_style.corner_radius_bottom_left = 8
-	_energy_fill_style.corner_radius_bottom_right = 8
+	_energy_fill_style.bg_color = Color(0.24, 0.84, 1.0)
+	_energy_fill_style.corner_radius_top_left = 10
+	_energy_fill_style.corner_radius_top_right = 10
+	_energy_fill_style.corner_radius_bottom_left = 10
+	_energy_fill_style.corner_radius_bottom_right = 10
 	_energy_bar.add_theme_stylebox_override("fill", _energy_fill_style)
-	bot_vbox.add_child(_energy_bar)
+	bar_vbox.add_child(_energy_bar)
 
 	var hints_row := HBoxContainer.new()
 	hints_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	hints_row.add_theme_constant_override("separation", 18)
-	bot_vbox.add_child(hints_row)
+	hints_row.add_theme_constant_override("separation", 22)
+	bar_vbox.add_child(hints_row)
 
-	_nitro_hint = _make_label("[Leertaste] Nitro (25%)", 15, Color(0.6, 0.7, 0.8))
-	_shoot_hint = _make_label("[F / E] Schuss (30%)", 15, Color(0.6, 0.7, 0.8))
-	_special_hint = _make_label("[Q / Shift] Spezialkraft (100%)", 15, Color(0.6, 0.7, 0.8))
+	_nitro_hint = _make_outline_label("Leertaste · Nitro", 13, Color(0.75, 0.85, 0.95), 2)
+	_shoot_hint = _make_outline_label("F · Schuss", 13, Color(0.75, 0.85, 0.95), 2)
+	_special_hint = _make_outline_label("Q · Spezial", 13, Color(0.75, 0.85, 0.95), 2)
 	hints_row.add_child(_nitro_hint)
 	hints_row.add_child(_shoot_hint)
 	hints_row.add_child(_special_hint)
 
-	# --- Center Countdown & Event Banner ---
-	_countdown_label = _make_label("3", 92, Color(1.0, 0.9, 0.2))
+	# --- Center Countdown & Event Pop-in ---
+	_countdown_label = _make_outline_label("3", 96, COL_GOLD, 10)
 	_countdown_label.set_anchors_preset(Control.PRESET_CENTER)
-	_countdown_label.offset_left = -200
-	_countdown_label.offset_right = 200
-	_countdown_label.offset_top = -80
-	_countdown_label.offset_bottom = 80
+	_countdown_label.offset_left = -220
+	_countdown_label.offset_right = 220
+	_countdown_label.offset_top = -85
+	_countdown_label.offset_bottom = 85
 	_countdown_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_countdown_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	root.add_child(_countdown_label)
 
-	_event_label = _make_label("", 32, Color.WHITE)
+	_event_label = _make_outline_label("", 36, Color.WHITE, 7)
 	_event_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_event_label.offset_left = -350
-	_event_label.offset_right = 350
-	_event_label.offset_top = 115
-	_event_label.offset_bottom = 170
+	_event_label.offset_left = -360
+	_event_label.offset_right = 360
+	_event_label.offset_top = 96
+	_event_label.offset_bottom = 156
 	_event_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_event_label.visible = false
 	root.add_child(_event_label)
 
-	# --- Pause Overlay ---
-	_pause_panel = _make_panel(Color(0.05, 0.10, 0.18, 0.92))
+	# --- Pause Card (warm cream maritime style) ---
+	_pause_panel = _make_pill(COL_CARD, COL_CARD_BORDER, 20, 24, 20)
 	_pause_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_pause_panel.offset_left = -180
-	_pause_panel.offset_right = 180
-	_pause_panel.offset_top = -140
-	_pause_panel.offset_bottom = 140
+	_pause_panel.offset_left = -165
+	_pause_panel.offset_right = 165
+	_pause_panel.offset_top = -135
+	_pause_panel.offset_bottom = 135
 	_pause_panel.visible = false
 	root.add_child(_pause_panel)
 
 	var p_vbox := VBoxContainer.new()
 	p_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	p_vbox.add_theme_constant_override("separation", 14)
+	p_vbox.add_theme_constant_override("separation", 12)
 	_pause_panel.add_child(p_vbox)
 
-	var p_title := _make_label("PAUSE", 34, Color(1.0, 0.88, 0.2))
+	var p_title := Label.new()
+	p_title.text = "Pause"
+	p_title.add_theme_font_size_override("font_size", 32)
+	p_title.add_theme_color_override("font_color", COL_NAVY)
 	p_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	p_vbox.add_child(p_title)
 
-	var btn_resume := Button.new()
-	btn_resume.text = "Weiterfahren"
-	btn_resume.custom_minimum_size = Vector2(220, 42)
-	btn_resume.pressed.connect(func(): emit_signal("resume_requested"))
-	p_vbox.add_child(btn_resume)
+	p_vbox.add_child(_make_menu_button("Weiter", COL_GOLD, COL_GOLD_DARK, COL_NAVY, func(): emit_signal("resume_requested")))
+	p_vbox.add_child(_make_menu_button("Neu starten", COL_OCEAN, COL_OCEAN_DARK, Color.WHITE, func(): emit_signal("restart_requested")))
+	p_vbox.add_child(_make_menu_button("Hauptmenü", Color(0.89, 0.87, 0.82), COL_CARD_BORDER, COL_NAVY, func(): emit_signal("menu_requested")))
 
-	var btn_restart := Button.new()
-	btn_restart.text = "Rennen neu starten"
-	btn_restart.custom_minimum_size = Vector2(220, 42)
-	btn_restart.pressed.connect(func(): emit_signal("restart_requested"))
-	p_vbox.add_child(btn_restart)
-
-	var btn_menu := Button.new()
-	btn_menu.text = "Hauptmenue"
-	btn_menu.custom_minimum_size = Vector2(220, 42)
-	btn_menu.pressed.connect(func(): emit_signal("menu_requested"))
-	p_vbox.add_child(btn_menu)
-
-	# --- Finish Overlay ---
-	_finish_panel = _make_panel(Color(0.05, 0.12, 0.22, 0.94))
+	# --- Finish Podium Card ---
+	_finish_panel = _make_pill(COL_CARD, COL_CARD_BORDER, 22, 24, 20)
 	_finish_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_finish_panel.offset_left = -250
-	_finish_panel.offset_right = 250
-	_finish_panel.offset_top = -190
-	_finish_panel.offset_bottom = 190
+	_finish_panel.offset_left = -255
+	_finish_panel.offset_right = 255
+	_finish_panel.offset_top = -245
+	_finish_panel.offset_bottom = 245
 	_finish_panel.visible = false
 	root.add_child(_finish_panel)
 
 	var f_vbox := VBoxContainer.new()
 	f_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	f_vbox.add_theme_constant_override("separation", 14)
+	f_vbox.add_theme_constant_override("separation", 12)
 	_finish_panel.add_child(f_vbox)
 
-	_finish_title = _make_label("ZIEL ERREICHT!", 34, Color(1.0, 0.88, 0.18))
+	_finish_title = Label.new()
+	_finish_title.text = "Im Ziel!"
+	_finish_title.add_theme_font_size_override("font_size", 32)
+	_finish_title.add_theme_color_override("font_color", COL_NAVY)
 	_finish_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	f_vbox.add_child(_finish_title)
 
-	_finish_list = _make_label("", 20, Color.WHITE)
+	var f_scroll := ScrollContainer.new()
+	f_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	f_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	f_vbox.add_child(f_scroll)
+
+	_finish_list = Label.new()
+	_finish_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_finish_list.add_theme_font_size_override("font_size", 16)
+	_finish_list.add_theme_color_override("font_color", COL_NAVY)
 	_finish_list.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	f_vbox.add_child(_finish_list)
+	f_scroll.add_child(_finish_list)
 
 	var f_btns := HBoxContainer.new()
 	f_btns.alignment = BoxContainer.ALIGNMENT_CENTER
-	f_btns.add_theme_constant_override("separation", 14)
+	f_btns.add_theme_constant_override("separation", 12)
 	f_vbox.add_child(f_btns)
 
-	var f_again := Button.new()
-	f_again.text = "Nochmal fahren"
-	f_again.custom_minimum_size = Vector2(180, 44)
-	f_again.pressed.connect(func(): emit_signal("restart_requested"))
-	f_btns.add_child(f_again)
+	var b_again := _make_menu_button("Nochmal!", COL_GOLD, COL_GOLD_DARK, COL_NAVY, func(): emit_signal("restart_requested"))
+	b_again.custom_minimum_size = Vector2(180, 44)
+	f_btns.add_child(b_again)
 
-	var f_menu := Button.new()
-	f_menu.text = "Hauptmenue"
-	f_menu.custom_minimum_size = Vector2(180, 44)
-	f_menu.pressed.connect(func(): emit_signal("menu_requested"))
-	f_btns.add_child(f_menu)
+	var b_menu := _make_menu_button("Hauptmenü", COL_OCEAN, COL_OCEAN_DARK, Color.WHITE, func(): emit_signal("menu_requested"))
+	b_menu.custom_minimum_size = Vector2(180, 44)
+	f_btns.add_child(b_menu)
 
 
 func set_track_name(t_name: String) -> void:
@@ -262,7 +272,7 @@ func show_event_banner(text: String, color: Color = Color.WHITE) -> void:
 	_event_label.text = text
 	_event_label.modulate = color
 	_event_label.visible = true
-	_event_timer = 2.0
+	_event_timer = 1.65
 
 
 func set_paused(is_paused: bool) -> void:
@@ -271,82 +281,125 @@ func set_paused(is_paused: bool) -> void:
 
 func update_state(player, total_racers: int, race_time: float) -> void:
 	_lap_label.text = "Runde %d / %d" % [player.current_lap, GameData.TOTAL_LAPS]
-	_time_label.text = "Zeit: %s" % _format_time(race_time)
-	_place_label.text = "%d. / %d" % [player.placement, total_racers]
+	_time_label.text = _format_time(race_time)
+	_place_label.text = "%d." % player.placement
+	_total_label.text = "/ %d" % total_racers
 
-	var kmh := int(absf(player.current_speed) * 3.6)
-	_speed_label.text = "%d km/h" % kmh
+	var surf_txt: String = player.get_active_surface_label()
+	_surface_label.text = surf_txt
+	if surf_txt == "Strömung!":
+		_surface_label.modulate = Color(0.28, 0.96, 1.0)
+	else:
+		_surface_label.modulate = Color(1.0, 0.72, 0.38)
 
 	_energy_bar.value = player.energy
-	_energy_text.text = "ENERGIE: %d%%" % int(player.energy)
 
-	# Color energy bar gold when full
 	if player.energy >= GameData.MAX_ENERGY:
-		_energy_fill_style.bg_color = Color(1.0, 0.84, 0.14)
+		var glow := 0.85 + sin(_pulse_time * 8.0) * 0.15
+		_energy_fill_style.bg_color = Color(1.0, 0.82 * glow + 0.10, 0.12)
 	elif player.energy >= GameData.SHOOT_ENERGY_COST:
-		_energy_fill_style.bg_color = Color(0.24, 0.85, 1.0)
+		_energy_fill_style.bg_color = Color(0.22, 0.84, 1.0)
 	else:
 		_energy_fill_style.bg_color = Color(0.32, 0.56, 0.78)
 
-	_nitro_hint.modulate = Color(0.3, 0.95, 1.0) if player.can_use_nitro() else Color(0.5, 0.55, 0.62)
-	_shoot_hint.modulate = Color(1.0, 0.45, 0.8) if player.can_shoot() else Color(0.5, 0.55, 0.62)
-	_special_hint.modulate = Color(1.0, 0.88, 0.18) if player.can_use_special() else Color(0.5, 0.55, 0.62)
+	_nitro_hint.modulate = Color(0.32, 0.96, 1.0) if player.can_use_nitro() else Color(0.55, 0.62, 0.72, 0.6)
+	_shoot_hint.modulate = Color(1.0, 0.50, 0.82) if player.can_shoot() else Color(0.55, 0.62, 0.72, 0.6)
+	_special_hint.text = "Q · %s" % player.duck_data.special_name
+	_special_hint.modulate = COL_GOLD if player.can_use_special() else Color(0.55, 0.62, 0.72, 0.6)
 
-	if player.stun_timer > 0.0:
-		_ability_status_label.text = "GETROFFEN! %.1fs" % player.stun_timer
-		_ability_status_label.modulate = Color(1.0, 0.3, 0.3)
-	elif player.special_timer > 0.0:
-		_ability_status_label.text = "SPEZIALKRAFT (2x): %.1fs" % player.special_timer
-		_ability_status_label.modulate = Color(1.0, 0.88, 0.18)
+	var spec_status: String = player.get_active_special_status()
+	if not spec_status.is_empty():
+		_active_badge.text = spec_status
+		_active_badge.modulate = COL_GOLD
+	elif player.mini_timer > 0.0:
+		_active_badge.text = "Mini-Quak"
+		_active_badge.modulate = Color(1.0, 0.50, 0.92)
 	elif player.nitro_timer > 0.0:
-		_ability_status_label.text = "NITRO: %.1fs" % player.nitro_timer
-		_ability_status_label.modulate = Color(0.3, 0.95, 1.0)
+		_active_badge.text = "Nitro!"
+		_active_badge.modulate = Color(0.30, 0.96, 1.0)
 	else:
-		_ability_status_label.text = ""
+		_active_badge.text = ""
 
 
 func show_finish_screen(player_place: int, player_time: float, racers: Array) -> void:
-	_finish_title.text = "ZIEL! %d. PLATZ (%s)" % [player_place, _format_time(player_time)]
+	_finish_title.text = "%d. Platz!  (%s)" % [player_place, _format_time(player_time)]
 
 	var sorted := racers.duplicate()
 	sorted.sort_custom(func(a, b): return a.placement < b.placement)
 
 	var lines: Array[String] = []
 	for r in sorted:
-		var tag := " (DU)" if r.is_player else ""
-		var time_str := _format_time(r.finish_time) if r.finished else "faehrt noch..."
-		lines.append("%d. %s%s  -  %s" % [r.placement, r.racer_name, tag, time_str])
+		var tag := "  ★" if r.is_player else ""
+		var time_str := _format_time(r.finish_time) if r.finished else "unterwegs"
+		lines.append("%2d.  %s%s   ·   %s" % [r.placement, r.racer_name, tag, time_str])
 	_finish_list.text = "\n".join(lines)
 	_finish_panel.visible = true
 
 
 func _format_time(seconds: float) -> String:
 	var mins := int(seconds) / 60
-	var secs := fmod(seconds, 60.0)
-	return "%02d:%04.1f" % [mins, secs]
+	var secs := int(seconds) % 60
+	return "%02d:%02d" % [mins, secs]
 
 
-func _make_panel(bg: Color) -> PanelContainer:
+func _make_pill(bg: Color, border: Color, radius: int, pad_x: int, pad_y: int) -> PanelContainer:
 	var p := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
-	sb.corner_radius_top_left = 12
-	sb.corner_radius_top_right = 12
-	sb.corner_radius_bottom_left = 12
-	sb.corner_radius_bottom_right = 12
-	sb.content_margin_left = 16
-	sb.content_margin_right = 16
-	sb.content_margin_top = 12
-	sb.content_margin_bottom = 12
+	sb.border_color = border
+	sb.border_width_left = 2
+	sb.border_width_right = 2
+	sb.border_width_top = 2
+	sb.border_width_bottom = 4
+	sb.corner_radius_top_left = radius
+	sb.corner_radius_top_right = radius
+	sb.corner_radius_bottom_left = radius
+	sb.corner_radius_bottom_right = radius
+	sb.content_margin_left = pad_x
+	sb.content_margin_right = pad_x
+	sb.content_margin_top = pad_y
+	sb.content_margin_bottom = pad_y
 	p.add_theme_stylebox_override("panel", sb)
 	return p
 
 
-func _make_label(txt: String, font_size: int, color: Color) -> Label:
+func _make_outline_label(txt: String, font_size: int, color: Color, outline: int = 3) -> Label:
 	var l := Label.new()
 	l.text = txt
 	l.add_theme_font_size_override("font_size", font_size)
 	l.add_theme_color_override("font_color", color)
-	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
-	l.add_theme_constant_override("outline_size", 3)
+	l.add_theme_color_override("font_outline_color", COL_NAVY)
+	l.add_theme_constant_override("outline_size", outline)
 	return l
+
+
+func _make_menu_button(txt: String, bg: Color, border: Color, text_col: Color, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = txt
+	b.custom_minimum_size = Vector2(220, 42)
+	b.add_theme_font_size_override("font_size", 18)
+	b.add_theme_color_override("font_color", text_col)
+	b.add_theme_color_override("font_hover_color", text_col)
+	b.add_theme_color_override("font_pressed_color", text_col)
+
+	var n := StyleBoxFlat.new()
+	n.bg_color = bg
+	n.border_color = border
+	n.border_width_bottom = 4
+	n.corner_radius_top_left = 12
+	n.corner_radius_top_right = 12
+	n.corner_radius_bottom_left = 12
+	n.corner_radius_bottom_right = 12
+	b.add_theme_stylebox_override("normal", n)
+
+	var h := n.duplicate()
+	h.bg_color = bg.lightened(0.10)
+	b.add_theme_stylebox_override("hover", h)
+
+	var p := n.duplicate()
+	p.bg_color = bg.darkened(0.06)
+	p.border_width_bottom = 2
+	b.add_theme_stylebox_override("pressed", p)
+
+	b.pressed.connect(cb)
+	return b
