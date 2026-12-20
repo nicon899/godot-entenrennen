@@ -1,6 +1,8 @@
 extends Node3D
 
 const VisualBuilder = preload("res://scripts/visuals/racer_visual_builder.gd")
+const Props = preload("res://scripts/race/world_props_builder.gd")
+const TouchControlsScript = preload("res://scripts/ui/touch_controls.gd")
 
 const COL_NAVY := Color(0.08, 0.17, 0.30)
 const COL_MUTED := Color(0.30, 0.40, 0.52)
@@ -122,16 +124,88 @@ func _build_3d_preview_stage() -> void:
 	we.environment = env
 	add_child(we)
 
-	var water_mat := StandardMaterial3D.new()
-	water_mat.albedo_color = Color(0.12, 0.64, 0.86)
-	water_mat.roughness = 0.18
+	# Animated organic shimmering water
+	var water_shader := Shader.new()
+	water_shader.code = """
+shader_type spatial;
+render_mode specular_schlick_ggx;
+varying vec3 wp;
+float h21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+float vn(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+void vertex() {
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	VERTEX.y += sin(wp.x * 0.22 + wp.z * 0.14 + TIME * 1.4) * 0.07 + cos(wp.z * 0.18 - wp.x * 0.10 + TIME * 1.1) * 0.06;
+}
+void fragment() {
+	float n1 = vn(wp.xz * 0.22 + vec2(TIME * 0.22, TIME * 0.14));
+	float n2 = vn(wp.xz * 0.38 - vec2(TIME * 0.16, -TIME * 0.20));
+	float w = (n1 + n2) * 0.5;
+	float caustic = smoothstep(0.60, 0.85, n1 * n2 * 1.8);
+	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	vec3 col = mix(vec3(0.05, 0.36, 0.62), vec3(0.14, 0.68, 0.88), smoothstep(0.25, 0.78, w));
+	col = mix(col, vec3(0.78, 0.93, 1.0), fresnel * 0.42);
+	ALBEDO = mix(col, vec3(0.96, 0.99, 1.0), caustic * 0.32);
+	ROUGHNESS = mix(0.20, 0.06, fresnel);
+	METALLIC = 0.06;
+}
+"""
+	var water_mat := ShaderMaterial.new()
+	water_mat.shader = water_shader
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(360, 360)
+	plane.subdivide_width = 48
+	plane.subdivide_depth = 48
 	var wmi := MeshInstance3D.new()
 	wmi.mesh = plane
 	wmi.material_override = water_mat
-	wmi.position = Vector3(0, -0.05, 0)
+	wmi.position = Vector3(0, -0.06, 0)
 	add_child(wmi)
+
+	# Scenic background island with lighthouse & palm trees
+	var bg_island := Node3D.new()
+	bg_island.position = Vector3(-16.0, 0.0, -28.0)
+	add_child(bg_island)
+
+	var sand := CylinderMesh.new()
+	sand.top_radius = 8.0
+	sand.bottom_radius = 11.5
+	sand.height = 1.6
+	Props.add_m(bg_island, sand, Props.make_mat(Color(0.95, 0.86, 0.58), 0.88), Vector3(0, 0.3, 0))
+	var grass := SphereMesh.new()
+	grass.radius = 6.8
+	grass.height = 4.2
+	Props.add_m(bg_island, grass, Props.make_mat(Color(0.24, 0.68, 0.28), 0.82), Vector3(0, 0.9, 0), Vector3.ZERO, Vector3(1.0, 0.4, 1.0))
+
+	var lh := Props.build_lighthouse(0.45)
+	lh["root"].position = Vector3(-1.8, 1.2, -1.0)
+	bg_island.add_child(lh["root"])
+
+	var palm := Props.build_palm_tree(0.85)
+	palm.position = Vector3(3.2, 1.1, 1.4)
+	palm.rotation_degrees = Vector3(0, 35, 0)
+	bg_island.add_child(palm)
+
+	# Cute floating lily pads around the preview duck
+	for lp_pos in [Vector3(-5.8, 0.0, -3.5), Vector3(-6.9, 0.0, 1.8), Vector3(1.8, 0.0, -5.2)]:
+		var lp := Props.build_lily_pad(0.65, true)
+		lp.position = lp_pos
+		lp.rotation.y = randf() * TAU
+		add_child(lp)
+
+	# Fluffy clouds in menu sky
+	for c_pos in [Vector3(-28, 18, -55), Vector3(6, 22, -68), Vector3(-48, 25, -80)]:
+		var cl := Props.build_cloud(0.75)
+		cl.position = c_pos
+		add_child(cl)
 
 	_preview_holder = Node3D.new()
 	_preview_holder.position = Vector3(-1.85, 0.0, 0.0)
@@ -184,13 +258,16 @@ func _build_menu_ui() -> void:
 	var ctrl_pill := _make_card(Color(0.08, 0.17, 0.30, 0.78), Color(0.18, 0.32, 0.50, 0.85), 14, 14, 8)
 	ctrl_pill.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	ctrl_pill.offset_left = 28
-	ctrl_pill.offset_right = 465
+	ctrl_pill.offset_right = 565
 	ctrl_pill.offset_top = -66
 	ctrl_pill.offset_bottom = -20
 	root.add_child(ctrl_pill)
 
 	var ctrl_lbl := Label.new()
-	ctrl_lbl.text = "WASD: Fahren   •   Leertaste: Nitro   •   F: Schuss   •   Q: Spezial"
+	if TouchControlsScript.detect_touch_device():
+		ctrl_lbl.text = "Links: Lenken (Auto-Gas)  •  Rechts: Turbo, Schuss & Spezial"
+	else:
+		ctrl_lbl.text = "WASD: Fahren  •  Space: Turbo  •  F: Schuss  •  R: Zielschuss  •  Q: Spezial"
 	ctrl_lbl.add_theme_font_size_override("font_size", 13)
 	ctrl_lbl.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
 	ctrl_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

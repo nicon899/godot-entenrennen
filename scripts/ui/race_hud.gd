@@ -3,6 +3,13 @@ extends CanvasLayer
 signal restart_requested
 signal menu_requested
 signal resume_requested
+signal pause_requested
+signal touch_turbo
+signal touch_simple_shot
+signal touch_homing_shot
+signal touch_special
+
+const TouchControlsScript = preload("res://scripts/ui/touch_controls.gd")
 
 const COL_NAVY := Color(0.08, 0.17, 0.30)
 const COL_CARD := Color(0.98, 0.97, 0.93, 0.96)
@@ -22,9 +29,12 @@ var _surface_label: Label
 var _energy_bar: ProgressBar
 var _energy_fill_style: StyleBoxFlat
 var _active_badge: Label
+var _hints_row: HBoxContainer
 var _nitro_hint: Label
-var _shoot_hint: Label
+var _simple_shot_hint: Label
+var _homing_shot_hint: Label
 var _special_hint: Label
+var _touch_controls: Control
 
 var _countdown_label: Label
 var _event_label: Label
@@ -105,8 +115,8 @@ func _build_ui() -> void:
 	# --- Bottom-Center: Clean Energy Bar & Action Pills ---
 	var bot_holder := VBoxContainer.new()
 	bot_holder.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	bot_holder.offset_left = -255
-	bot_holder.offset_right = 255
+	bot_holder.offset_left = -295
+	bot_holder.offset_right = 295
 	bot_holder.offset_top = -114
 	bot_holder.offset_bottom = -16
 	bot_holder.add_theme_constant_override("separation", 6)
@@ -147,17 +157,28 @@ func _build_ui() -> void:
 	_energy_bar.add_theme_stylebox_override("fill", _energy_fill_style)
 	bar_vbox.add_child(_energy_bar)
 
-	var hints_row := HBoxContainer.new()
-	hints_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	hints_row.add_theme_constant_override("separation", 22)
-	bar_vbox.add_child(hints_row)
+	_hints_row = HBoxContainer.new()
+	_hints_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_hints_row.add_theme_constant_override("separation", 18)
+	bar_vbox.add_child(_hints_row)
 
-	_nitro_hint = _make_outline_label("Leertaste · Nitro", 13, Color(0.75, 0.85, 0.95), 2)
-	_shoot_hint = _make_outline_label("F · Schuss", 13, Color(0.75, 0.85, 0.95), 2)
+	_nitro_hint = _make_outline_label("Leertaste · Turbo", 13, Color(0.75, 0.85, 0.95), 2)
+	_simple_shot_hint = _make_outline_label("F · Schuss", 13, Color(0.75, 0.85, 0.95), 2)
+	_homing_shot_hint = _make_outline_label("R · Zielschuss", 13, Color(0.75, 0.85, 0.95), 2)
 	_special_hint = _make_outline_label("Q · Spezial", 13, Color(0.75, 0.85, 0.95), 2)
-	hints_row.add_child(_nitro_hint)
-	hints_row.add_child(_shoot_hint)
-	hints_row.add_child(_special_hint)
+	_hints_row.add_child(_nitro_hint)
+	_hints_row.add_child(_simple_shot_hint)
+	_hints_row.add_child(_homing_shot_hint)
+	_hints_row.add_child(_special_hint)
+
+	# --- Mobile Touch Controls (auto-shown on touch/mobile browsers) ---
+	_touch_controls = TouchControlsScript.new()
+	_touch_controls.turbo_pressed.connect(func(): emit_signal("touch_turbo"))
+	_touch_controls.simple_shot_pressed.connect(func(): emit_signal("touch_simple_shot"))
+	_touch_controls.homing_shot_pressed.connect(func(): emit_signal("touch_homing_shot"))
+	_touch_controls.special_pressed.connect(func(): emit_signal("touch_special"))
+	_touch_controls.pause_pressed.connect(func(): emit_signal("pause_requested"))
+	root.add_child(_touch_controls)
 
 	# --- Center Countdown & Event Pop-in ---
 	_countdown_label = _make_outline_label("3", 96, COL_GOLD, 10)
@@ -285,6 +306,16 @@ func update_state(player, total_racers: int, race_time: float) -> void:
 	_place_label.text = "%d." % player.placement
 	_total_label.text = "/ %d" % total_racers
 
+	# Sync mobile touch controls <-> player
+	if _touch_controls:
+		var t_on: bool = _touch_controls.is_enabled
+		_hints_row.visible = not t_on
+		player.touch_active = t_on
+		if t_on:
+			player.touch_steer = _touch_controls.steer_value
+			player.touch_brake = _touch_controls.brake_held
+			_touch_controls.update_ability_states(player)
+
 	var surf_txt: String = player.get_active_surface_label()
 	_surface_label.text = surf_txt
 	if surf_txt == "Strömung!":
@@ -297,13 +328,14 @@ func update_state(player, total_racers: int, race_time: float) -> void:
 	if player.energy >= GameData.MAX_ENERGY:
 		var glow := 0.85 + sin(_pulse_time * 8.0) * 0.15
 		_energy_fill_style.bg_color = Color(1.0, 0.82 * glow + 0.10, 0.12)
-	elif player.energy >= GameData.SHOOT_ENERGY_COST:
+	elif player.energy >= GameData.HOMING_SHOOT_ENERGY_COST:
 		_energy_fill_style.bg_color = Color(0.22, 0.84, 1.0)
 	else:
 		_energy_fill_style.bg_color = Color(0.32, 0.56, 0.78)
 
 	_nitro_hint.modulate = Color(0.32, 0.96, 1.0) if player.can_use_nitro() else Color(0.55, 0.62, 0.72, 0.6)
-	_shoot_hint.modulate = Color(1.0, 0.50, 0.82) if player.can_shoot() else Color(0.55, 0.62, 0.72, 0.6)
+	_simple_shot_hint.modulate = Color(0.50, 0.94, 1.0) if player.can_shoot_simple() else Color(0.55, 0.62, 0.72, 0.6)
+	_homing_shot_hint.modulate = Color(1.0, 0.48, 0.82) if player.can_shoot_homing() else Color(0.55, 0.62, 0.72, 0.6)
 	_special_hint.text = "Q · %s" % player.duck_data.special_name
 	_special_hint.modulate = COL_GOLD if player.can_use_special() else Color(0.55, 0.62, 0.72, 0.6)
 
@@ -315,7 +347,7 @@ func update_state(player, total_racers: int, race_time: float) -> void:
 		_active_badge.text = "Mini-Quak"
 		_active_badge.modulate = Color(1.0, 0.50, 0.92)
 	elif player.nitro_timer > 0.0:
-		_active_badge.text = "Nitro!"
+		_active_badge.text = "Turbo!"
 		_active_badge.modulate = Color(0.30, 0.96, 1.0)
 	else:
 		_active_badge.text = ""

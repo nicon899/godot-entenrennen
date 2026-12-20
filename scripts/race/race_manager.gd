@@ -43,6 +43,23 @@ func _ready() -> void:
 		hud.restart_requested.connect(_on_restart_requested)
 		hud.menu_requested.connect(_on_menu_requested)
 		hud.resume_requested.connect(_on_resume_requested)
+		hud.pause_requested.connect(_toggle_pause)
+		hud.touch_turbo.connect(func():
+			if _player_racer and _race_running and not _player_racer.finished:
+				_player_racer.activate_nitro()
+		)
+		hud.touch_simple_shot.connect(func():
+			if _player_racer and _race_running and not _player_racer.finished:
+				_player_racer.fire_simple_shot()
+		)
+		hud.touch_homing_shot.connect(func():
+			if _player_racer and _race_running and not _player_racer.finished:
+				_player_racer.fire_homing_shot()
+		)
+		hud.touch_special.connect(func():
+			if _player_racer and _race_running and not _player_racer.finished:
+				_player_racer.activate_special()
+		)
 
 
 func _spawn_racers(track_data) -> void:
@@ -224,6 +241,30 @@ func _on_racer_special_triggered(caster, special_id: String) -> void:
 					r.trigger_stun("Plattsch!", "shockwave")
 			if caster == _player_racer and hud:
 				hud.show_event_banner("Quak-Welle!", Color(1.0, 0.78, 0.18))
+		"bubble_barrage":
+			_execute_bubble_barrage(caster)
+
+
+func _execute_bubble_barrage(caster) -> void:
+	var targets: Array = []
+	if caster.placement <= 1:
+		# Already 1st place: target the 3 opponents directly behind (places 2, 3, 4)
+		for place in [2, 3, 4]:
+			for r in _racers:
+				if r != caster and not r.finished and r.placement == place:
+					targets.append(r)
+					break
+	else:
+		# Target every opponent currently ahead of the caster
+		for r in _racers:
+			if r != caster and not r.finished and r.placement < caster.placement:
+				targets.append(r)
+
+	for t in targets:
+		caster.fire_targeted_homing_shot(t)
+
+	if caster == _player_racer and hud:
+		hud.show_event_banner("Seifen-Salve!", Color(1.0, 0.45, 0.82))
 
 
 func _execute_place_swap(caster) -> void:
@@ -307,7 +348,7 @@ func _on_racer_status_event(racer, message: String) -> void:
 		var col := Color(1.0, 0.88, 0.2)
 		if message in ["Autsch!", "Plattsch!", "Mini-Quak!", "Getauscht!"]:
 			col = Color(1.0, 0.36, 0.36)
-		elif message in ["Nitro!", "Juhu!"]:
+		elif message in ["Turbo!", "Juhu!"]:
 			col = Color(0.28, 0.94, 1.0)
 		hud.show_event_banner(message, col)
 

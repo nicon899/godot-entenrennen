@@ -5,10 +5,12 @@ const SoapBubbleScript = preload("res://scripts/gameplay/soap_bubble.gd")
 const ObstacleScript = preload("res://scripts/gameplay/obstacle.gd")
 const RampScript = preload("res://scripts/gameplay/ramp.gd")
 const SurfaceZoneScript = preload("res://scripts/gameplay/surface_zone.gd")
+const Props = preload("res://scripts/race/world_props_builder.gd")
+const WorldAnimatorScript = preload("res://scripts/race/world_animator.gd")
 
 
 static func build_track(parent: Node3D, track_data) -> Dictionary:
-	var track_root := Node3D.new()
+	var track_root := WorldAnimatorScript.new()
 	track_root.name = "GeneratedTrack"
 	parent.add_child(track_root)
 
@@ -19,12 +21,14 @@ static func build_track(parent: Node3D, track_data) -> Dictionary:
 	_build_water_surface(track_root, track_data)
 	_build_track_lane_and_buoys(track_root, curve, track_len, track_data)
 	_build_split_dividers(track_root, curve, track_len, track_data)
-	_build_start_finish_arch(track_root, curve, track_data.track_width)
+	_build_start_finish_harbor(track_root, curve, track_len, track_data)
+	_build_scenic_arches(track_root, curve, track_len, track_data)
 	_build_surface_zones(track_root, curve, track_len, track_data)
 	_build_ramps(track_root, curve, track_len, track_data)
 	_build_soap_bubbles(track_root, curve, track_len, track_data)
 	_build_obstacles(track_root, curve, track_len, track_data)
-	_build_scenery_islands(track_root, curve, track_len, track_data)
+	_build_biome_scenery(track_root, curve, track_len, track_data)
+	_build_sky_life(track_root, curve, track_len)
 
 	return {
 		"root": track_root,
@@ -71,8 +75,10 @@ static func _get_half_width_at(track_data, t: float) -> float:
 static func _build_environment(parent: Node3D, track_data) -> void:
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
-	sun.rotation_degrees = Vector3(-48, 35, 0)
-	sun.light_energy = 1.15
+	sun.rotation_degrees = Vector3(-44, 38, 0) if track_data.id != "wildwasser_riff" else Vector3(-24, 52, 0)
+	sun.light_energy = 1.22
+	if track_data.id == "wildwasser_riff":
+		sun.light_color = Color(1.0, 0.82, 0.62)
 	sun.shadow_enabled = true
 	parent.add_child(sun)
 
@@ -80,7 +86,7 @@ static func _build_environment(parent: Node3D, track_data) -> void:
 	sky_mat.sky_top_color = track_data.sky_top_color
 	sky_mat.sky_horizon_color = track_data.sky_horizon_color
 	sky_mat.ground_bottom_color = track_data.deep_water_color
-	sky_mat.ground_horizon_color = track_data.water_color
+	sky_mat.ground_horizon_color = track_data.sky_horizon_color
 
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
@@ -89,10 +95,10 @@ static func _build_environment(parent: Node3D, track_data) -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.62
+	env.ambient_light_energy = 0.68
 	env.fog_enabled = true
 	env.fog_light_color = track_data.sky_horizon_color
-	env.fog_density = 0.0009
+	env.fog_density = 0.00075
 
 	var world_env := WorldEnvironment.new()
 	world_env.name = "WorldEnvironment"
@@ -103,8 +109,8 @@ static func _build_environment(parent: Node3D, track_data) -> void:
 static func _build_water_surface(parent: Node3D, track_data) -> void:
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(1800, 1800)
-	plane.subdivide_width = 80
-	plane.subdivide_depth = 80
+	plane.subdivide_width = 96
+	plane.subdivide_depth = 96
 
 	var shader := Shader.new()
 	shader.code = """
@@ -112,28 +118,75 @@ shader_type spatial;
 render_mode specular_schlick_ggx;
 
 uniform vec4 shallow_color : source_color = vec4(0.14, 0.62, 0.82, 1.0);
-uniform vec4 deep_color : source_color = vec4(0.06, 0.34, 0.56, 1.0);
+uniform vec4 deep_color : source_color = vec4(0.05, 0.30, 0.54, 1.0);
+uniform vec4 sky_tint : source_color = vec4(0.78, 0.92, 1.0, 1.0);
+
+varying vec3 world_pos;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash21(i);
+	float b = hash21(i + vec2(1.0, 0.0));
+	float c = hash21(i + vec2(0.0, 1.0));
+	float d = hash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm(vec2 p) {
+	float v = 0.0;
+	float a = 0.5;
+	mat2 rot = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8));
+	for (int i = 0; i < 3; i++) {
+		v += a * vnoise(p);
+		p = rot * p * 2.03 + vec2(1.7, 9.2);
+		a *= 0.5;
+	}
+	return v;
+}
 
 void vertex() {
-	float w1 = sin(VERTEX.x * 0.14 + TIME * 1.8) * 0.12;
-	float w2 = cos(VERTEX.z * 0.12 + TIME * 1.4) * 0.12;
-	VERTEX.y += w1 + w2;
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float w1 = sin(world_pos.x * 0.09 + world_pos.z * 0.05 + TIME * 1.4) * 0.14;
+	float w2 = cos(world_pos.z * 0.11 - world_pos.x * 0.06 + TIME * 1.1) * 0.12;
+	float w3 = sin((world_pos.x - world_pos.z) * 0.05 + TIME * 0.8) * 0.10;
+	VERTEX.y += w1 + w2 + w3;
 }
 
 void fragment() {
-	float ripple = sin(UV.x * 180.0 + TIME * 1.6) * cos(UV.y * 180.0 - TIME * 1.3);
-	float foam = smoothstep(0.65, 0.95, ripple);
-	vec3 col = mix(deep_color.rgb, shallow_color.rgb, 0.55 + ripple * 0.25);
-	col = mix(col, vec3(0.92, 0.98, 1.0), foam * 0.22);
-	ALBEDO = col;
-	ROUGHNESS = 0.18;
-	METALLIC = 0.08;
+	vec2 p1 = world_pos.xz * 0.075 + vec2(TIME * 0.18, TIME * 0.12);
+	vec2 p2 = world_pos.xz * 0.13 - vec2(TIME * 0.14, -TIME * 0.16);
+	float n1 = fbm(p1);
+	float n2 = fbm(p2);
+	float waves = (n1 + n2) * 0.5;
+
+	// Subtle organic caustic sparkle
+	float caustic = smoothstep(0.62, 0.84, n1 * n2 * 1.75);
+	// Soft Fresnel reflection of the sky at grazing angles
+	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+
+	vec3 base_col = mix(deep_color.rgb, shallow_color.rgb, smoothstep(0.25, 0.78, waves));
+	base_col = mix(base_col, sky_tint.rgb, fresnel * 0.42);
+	base_col = mix(base_col, vec3(0.95, 0.99, 1.0), caustic * 0.34);
+
+	ALBEDO = base_col;
+	ROUGHNESS = mix(0.22, 0.06, fresnel);
+	METALLIC = 0.06;
+	SPECULAR = 0.65;
 }
 """
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
 	mat.set_shader_parameter("shallow_color", track_data.water_color)
 	mat.set_shader_parameter("deep_color", track_data.deep_water_color)
+	mat.set_shader_parameter("sky_tint", track_data.sky_horizon_color)
 
 	var mi := MeshInstance3D.new()
 	mi.name = "WaterSurface"
@@ -148,19 +201,31 @@ static func _build_track_lane_and_buoys(parent: Node3D, curve: Curve3D, track_le
 	buoys_root.name = "TrackBuoys"
 	parent.add_child(buoys_root)
 
-	var mat_a := StandardMaterial3D.new()
-	mat_a.albedo_color = Color(0.98, 0.32, 0.14)
-	mat_a.roughness = 0.35
+	var col_a := Color(0.96, 0.28, 0.16)
+	var col_b := Color(0.98, 0.96, 0.90)
+	var cap_col := Color(1.0, 0.88, 0.25)
+	if track_data.id == "schaum_schlucht":
+		col_a = Color(1.0, 0.78, 0.12)
+		col_b = Color(0.18, 0.84, 0.92)
+	elif track_data.id == "wildwasser_riff":
+		col_a = Color(0.95, 0.42, 0.12)
+		col_b = Color(0.28, 0.26, 0.32)
+		cap_col = Color(1.0, 0.60, 0.15)
 
-	var mat_b := StandardMaterial3D.new()
-	mat_b.albedo_color = Color(1.0, 0.95, 0.85)
-	mat_b.roughness = 0.35
+	var mat_a := Props.make_mat(col_a, 0.35)
+	var mat_b := Props.make_mat(col_b, 0.35)
+	var cap_mat := Props.make_emissive(cap_col, 1.5)
 
-	var buoy_mesh := SphereMesh.new()
-	buoy_mesh.radius = 0.72
-	buoy_mesh.height = 1.44
+	var body_mesh := CylinderMesh.new()
+	body_mesh.top_radius = 0.50
+	body_mesh.bottom_radius = 0.78
+	body_mesh.height = 1.25
 
-	var spacing := 12.5
+	var cap_mesh := SphereMesh.new()
+	cap_mesh.radius = 0.28
+	cap_mesh.height = 0.56
+
+	var spacing := 13.5
 	var count := int(track_len / spacing)
 
 	for i in range(count):
@@ -173,12 +238,11 @@ static func _build_track_lane_and_buoys(parent: Node3D, curve: Curve3D, track_le
 		var right := tangent.cross(Vector3.UP).normalized()
 		var mat := mat_a if (i % 2 == 0) else mat_b
 
-		for side in [-1.0, 1.0]:
-			var mi := MeshInstance3D.new()
-			mi.mesh = buoy_mesh
-			mi.material_override = mat
-			mi.position = p + right * (side * half_w) + Vector3(0, 0.3, 0)
-			buoys_root.add_child(mi)
+		for side: float in [-1.0, 1.0]:
+			var pos: Vector3 = p + right * (side * half_w)
+			Props.add_m(buoys_root, body_mesh, mat, pos + Vector3(0, 0.45, 0))
+			if i % 2 == 0:
+				Props.add_m(buoys_root, cap_mesh, cap_mat, pos + Vector3(0, 1.25, 0))
 
 
 static func _build_split_dividers(parent: Node3D, curve: Curve3D, track_len: float, track_data) -> void:
@@ -186,128 +250,128 @@ static func _build_split_dividers(parent: Node3D, curve: Curve3D, track_len: flo
 	div_root.name = "SplitDividers"
 	parent.add_child(div_root)
 
-	var rock_mat := StandardMaterial3D.new()
-	rock_mat.albedo_color = Color(0.76, 0.68, 0.44)
-	rock_mat.roughness = 0.85
+	var sand_mat := Props.make_mat(Color(0.90, 0.80, 0.52), 0.85)
+	var grass_mat := Props.make_mat(Color(0.24, 0.68, 0.28), 0.78)
+	if track_data.id == "wildwasser_riff":
+		sand_mat = Props.make_mat(Color(0.26, 0.24, 0.28), 0.9)
+		grass_mat = Props.make_mat(Color(0.36, 0.30, 0.34), 0.88)
 
-	var grass_mat := StandardMaterial3D.new()
-	grass_mat.albedo_color = Color(0.24, 0.68, 0.28)
-	grass_mat.roughness = 0.8
-
-	var sign_mat := StandardMaterial3D.new()
-	sign_mat.albedo_color = Color(1.0, 0.84, 0.14)
-	sign_mat.emission_enabled = true
-	sign_mat.emission = Color(1.0, 0.78, 0.1)
-	sign_mat.emission_energy_multiplier = 0.9
+	var post_mat := Props.make_mat(Color(0.48, 0.28, 0.14), 0.8)
+	var arrow_mat := Props.make_emissive(Color(1.0, 0.84, 0.14), 1.4)
 
 	for split in track_data.split_sections:
 		var ts := float(split["t_start"]) + 0.018
 		var te := float(split["t_end"]) - 0.018
 		var div_w := float(split.get("divider_width", 6.0))
 		var seg_len := (te - ts) * track_len
-		var steps := maxi(3, int(seg_len / 9.5))
+		var steps := maxi(3, int(seg_len / 10.5))
 
 		for i in range(steps + 1):
 			var frac := float(i) / float(steps)
 			var d := (ts + frac * (te - ts)) * track_len
 			var p := curve.sample_baked(d)
+			var p_next := curve.sample_baked(fmod(d + 2.0, track_len))
+			var forward := (p_next - p).normalized()
 
 			var mound := CylinderMesh.new()
 			mound.top_radius = div_w * 0.44
-			mound.bottom_radius = div_w * 0.56
+			mound.bottom_radius = div_w * 0.58
 			mound.height = 2.0
-			var mmi := MeshInstance3D.new()
-			mmi.mesh = mound
-			mmi.material_override = rock_mat
-			mmi.position = p + Vector3(0, 0.7, 0)
-			div_root.add_child(mmi)
+			Props.add_m(div_root, mound, sand_mat, p + Vector3(0, 0.7, 0))
 
 			var cap := SphereMesh.new()
-			cap.radius = div_w * 0.40
+			cap.radius = div_w * 0.42
 			cap.height = 1.6
-			var cmi := MeshInstance3D.new()
-			cmi.mesh = cap
-			cmi.material_override = grass_mat
-			cmi.position = p + Vector3(0, 1.65, 0)
-			cmi.scale = Vector3(1.0, 0.55, 1.0)
-			div_root.add_child(cmi)
+			Props.add_m(div_root, cap, grass_mat, p + Vector3(0, 1.65, 0), Vector3.ZERO, Vector3(1.0, 0.55, 1.0))
 
-			# Bright yellow split-marker beacon at entrance of divider
+			# Festive wooden double-arrow signpost at entrance of split
 			if i == 0:
-				var beacon := CylinderMesh.new()
-				beacon.top_radius = 0.5
-				beacon.bottom_radius = 0.5
-				beacon.height = 4.5
-				var bmi := MeshInstance3D.new()
-				bmi.mesh = beacon
-				bmi.material_override = sign_mat
-				bmi.position = p + Vector3(0, 3.4, 0)
-				div_root.add_child(bmi)
+				var sign_node := Node3D.new()
+				div_root.add_child(sign_node)
+				sign_node.look_at_from_position(p, p + forward, Vector3.UP)
+				var post := CylinderMesh.new()
+				post.top_radius = 0.28
+				post.bottom_radius = 0.34
+				post.height = 5.4
+				Props.add_m(sign_node, post, post_mat, Vector3(0, 3.2, 0))
+				var board := BoxMesh.new()
+				board.size = Vector3(4.2, 0.9, 0.25)
+				Props.add_m(sign_node, board, arrow_mat, Vector3(0, 5.2, 0))
+			elif i == steps / 2:
+				# Decorative tree on middle of divider island
+				var tree := Props.build_palm_tree(0.85) if track_data.id == "schaum_schlucht" else Props.build_fluffy_tree(0.75)
+				if track_data.id != "wildwasser_riff":
+					tree.position = p + Vector3(0, 1.5, 0)
+					div_root.add_child(tree)
 
 
-static func _build_start_finish_arch(parent: Node3D, curve: Curve3D, width: float) -> void:
+static func _build_start_finish_harbor(parent: WorldAnimator, curve: Curve3D, track_len: float, track_data) -> void:
+	var width: float = track_data.track_width
 	var arch := Node3D.new()
 	arch.name = "StartFinishArch"
 	var p0 := curve.sample_baked(0.0)
 	var p1 := curve.sample_baked(2.0)
 	var forward := (p1 - p0).normalized()
+	var right := forward.cross(Vector3.UP).normalized()
 
 	parent.add_child(arch)
 	arch.look_at_from_position(p0, p0 + forward, Vector3.UP)
 
-	var pillar_mat := StandardMaterial3D.new()
-	pillar_mat.albedo_color = Color(0.96, 0.78, 0.12)
-	pillar_mat.roughness = 0.35
+	var pillar_mat := Props.make_mat(Color(0.96, 0.78, 0.12), 0.32)
+	var banner_mat := Props.make_mat(Color(0.10, 0.16, 0.28), 0.4)
+	var stripe_mat := Props.make_emissive(Color(1.0, 1.0, 1.0), 0.45)
 
-	var banner_mat := StandardMaterial3D.new()
-	banner_mat.albedo_color = Color(0.12, 0.14, 0.18)
-	banner_mat.roughness = 0.4
-
-	var stripe_mat := StandardMaterial3D.new()
-	stripe_mat.albedo_color = Color(1.0, 1.0, 1.0)
-	stripe_mat.emission_enabled = true
-	stripe_mat.emission = Color(1.0, 1.0, 1.0)
-	stripe_mat.emission_energy_multiplier = 0.4
-
-	var half_w := width * 0.5 + 0.8
+	var half_w := width * 0.5 + 1.0
 	var pillar := CylinderMesh.new()
-	pillar.top_radius = 0.6
-	pillar.bottom_radius = 0.8
-	pillar.height = 9.5
+	pillar.top_radius = 0.65
+	pillar.bottom_radius = 0.85
+	pillar.height = 9.8
 
 	for side in [-1.0, 1.0]:
-		var mi := MeshInstance3D.new()
-		mi.mesh = pillar
-		mi.material_override = pillar_mat
-		mi.position = Vector3(side * half_w, 4.5, 0.0)
-		arch.add_child(mi)
+		Props.add_m(arch, pillar, pillar_mat, Vector3(side * half_w, 4.6, 0.0))
 
 	var banner := BoxMesh.new()
-	banner.size = Vector3(width + 2.6, 1.8, 0.8)
-	var bmi := MeshInstance3D.new()
-	bmi.mesh = banner
-	bmi.material_override = banner_mat
-	bmi.position = Vector3(0, 8.6, 0)
-	arch.add_child(bmi)
+	banner.size = Vector3(width + 3.0, 1.9, 0.85)
+	Props.add_m(arch, banner, banner_mat, Vector3(0, 8.8, 0))
 
 	var check_box := BoxMesh.new()
-	check_box.size = Vector3(1.1, 0.75, 0.88)
+	check_box.size = Vector3(1.1, 0.78, 0.92)
 	var cols := int(width / 1.2)
 	for c in range(cols):
 		var x_pos := -width * 0.5 + 0.6 + float(c) * 1.2
-		var cm := MeshInstance3D.new()
-		cm.mesh = check_box
-		cm.material_override = stripe_mat
-		cm.position = Vector3(x_pos, 9.0 if (c % 2 == 0) else 8.2, 0)
-		arch.add_child(cm)
+		Props.add_m(arch, check_box, stripe_mat, Vector3(x_pos, 9.2 if (c % 2 == 0) else 8.4, 0))
 
 	var line_mesh := BoxMesh.new()
-	line_mesh.size = Vector3(width, 0.08, 1.4)
-	var lmi := MeshInstance3D.new()
-	lmi.mesh = line_mesh
-	lmi.material_override = stripe_mat
-	lmi.position = Vector3(0, 0.04, 0)
-	arch.add_child(lmi)
+	line_mesh.size = Vector3(width, 0.08, 1.5)
+	Props.add_m(arch, line_mesh, stripe_mat, Vector3(0, 0.04, 0))
+
+	# Flanking spectator piers with cheering ducks right beside the starting grid!
+	var dock_d := fmod(track_len - 10.0, track_len)
+	var dp := curve.sample_baked(dock_d)
+	for side: float in [-1.0, 1.0]:
+		var dock_info := Props.build_spectator_dock(5)
+		var dock: Node3D = dock_info["root"]
+		parent.add_child(dock)
+		var dock_pos: Vector3 = dp + right * (side * (half_w + 4.8))
+		dock.look_at_from_position(dock_pos, dp, Vector3.UP)
+		for spec in dock_info["spectators"]:
+			parent.spectators.append({"node": spec, "base_y": spec.position.y, "phase": randf() * TAU})
+
+
+static func _build_scenic_arches(parent: Node3D, curve: Curve3D, track_len: float, track_data) -> void:
+	var group := Node3D.new()
+	group.name = "ScenicArches"
+	parent.add_child(group)
+
+	for t: float in [0.27, 0.54, 0.81]:
+		var d := float(t) * track_len
+		var p := curve.sample_baked(d)
+		var p_next := curve.sample_baked(fmod(d + 2.5, track_len))
+		var forward := (p_next - p).normalized()
+		var w := _get_half_width_at(track_data, t) * 2.0
+		var arch := Props.build_scenic_arch(w, track_data.id)
+		group.add_child(arch)
+		arch.look_at_from_position(p, p + forward, Vector3.UP)
 
 
 static func _build_surface_zones(parent: Node3D, curve: Curve3D, track_len: float, track_data) -> void:
@@ -367,7 +431,6 @@ static func _build_ramps(parent: Node3D, curve: Curve3D, track_len: float, track
 		var pos := p + right * (lat * half_w)
 		ramp.look_at_from_position(pos, pos + forward, Vector3.UP)
 
-		# Bonus mid-air soap bubble floating right above the jump arc!
 		var air_bubble := SoapBubbleScript.new()
 		air_bubble.position = pos + forward * 11.0 + Vector3(0, 3.8, 0)
 		group.add_child(air_bubble)
@@ -393,7 +456,7 @@ static func _build_soap_bubbles(parent: Node3D, curve: Curve3D, track_len: float
 				in_split = true
 				break
 
-		var lats: Array = [-0.66, -0.44, 0.44, 0.66] if in_split else [-0.52, -0.18, 0.18, 0.52]
+		var lats: Array = [-0.72, -0.54, -0.36, 0.36, 0.54, 0.72] if in_split else [-0.60, -0.30, 0.0, 0.30, 0.60]
 		for lat in lats:
 			var bubble := SoapBubbleScript.new()
 			bubble.position = p + right * (float(lat) * half_w) + Vector3(0, 1.15, 0)
@@ -424,26 +487,21 @@ static func _build_obstacles(parent: Node3D, curve: Curve3D, track_len: float, t
 		group.add_child(obs)
 
 
-static func _build_scenery_islands(parent: Node3D, curve: Curve3D, track_len: float, track_data) -> void:
+static func _build_biome_scenery(parent: WorldAnimator, curve: Curve3D, track_len: float, track_data) -> void:
 	var scenery := Node3D.new()
 	scenery.name = "Scenery"
 	parent.add_child(scenery)
 
-	var grass_mat := StandardMaterial3D.new()
-	grass_mat.albedo_color = Color(0.24, 0.66, 0.28)
-	grass_mat.roughness = 0.85
+	var biome: String = track_data.id
+	var grass_mat := Props.make_mat(Color(0.24, 0.68, 0.28), 0.82)
+	var sand_mat := Props.make_mat(Color(0.95, 0.86, 0.58), 0.88)
+	if biome == "wildwasser_riff":
+		grass_mat = Props.make_mat(Color(0.28, 0.24, 0.30), 0.90)
+		sand_mat = Props.make_mat(Color(0.20, 0.18, 0.22), 0.92)
 
-	var sand_mat := StandardMaterial3D.new()
-	sand_mat.albedo_color = Color(0.92, 0.84, 0.58)
-	sand_mat.roughness = 0.9
+	var lighthouse_placed := false
+	var island_count := 32
 
-	var trunk_mat := StandardMaterial3D.new()
-	trunk_mat.albedo_color = Color(0.45, 0.28, 0.14)
-
-	var leaf_mat := StandardMaterial3D.new()
-	leaf_mat.albedo_color = Color(0.14, 0.52, 0.20)
-
-	var island_count := 26
 	for i in range(island_count):
 		var t := float(i) / float(island_count)
 		var d := t * track_len
@@ -453,56 +511,120 @@ static func _build_scenery_islands(parent: Node3D, curve: Curve3D, track_len: fl
 		var right := tangent.cross(Vector3.UP).normalized()
 		var half_w := _get_half_width_at(track_data, t)
 		var side := 1.0 if (i % 2 == 0) else -1.0
-		var pos := p + right * (side * (half_w + 22.0 + float((i * 11) % 18)))
 
+		# Floating lily pads (Entensee) or rubber swim rings (Schaum-Schlucht) near track edge!
+		if biome == "entensee_lagune":
+			var lp := Props.build_lily_pad(randf_range(0.9, 1.45), i % 2 == 0)
+			lp.position = p + right * (side * (half_w + randf_range(3.5, 9.5)))
+			lp.rotation.y = randf() * TAU
+			scenery.add_child(lp)
+		elif biome == "schaum_schlucht" and i % 2 == 0:
+			var ring := TorusMesh.new()
+			ring.inner_radius = 0.85
+			ring.outer_radius = 1.55
+			var r_col := Color(1.0, 0.38, 0.68) if (i % 4 == 0) else Color(1.0, 0.84, 0.16)
+			Props.add_m(scenery, ring, Props.make_mat(r_col, 0.28), p + right * (side * (half_w + 5.5)) + Vector3(0, 0.25, 0))
+
+		# Scenic Islands outside track
+		var pos := p + right * (side * (half_w + 22.0 + float((i * 11) % 20)))
 		var closest := curve.sample_baked(curve.get_closest_offset(pos))
-		if pos.distance_to(closest) < half_w + 13.0:
+		if pos.distance_to(closest) < half_w + 14.0:
 			continue
 
 		var island := Node3D.new()
 		island.position = pos
 		scenery.add_child(island)
 
-		var scale_f := 1.0 + float(i % 3) * 0.35
+		var scale_f := 1.0 + float(i % 3) * 0.38
 		var base := CylinderMesh.new()
-		base.top_radius = 8.5 * scale_f
-		base.bottom_radius = 12.0 * scale_f
-		base.height = 2.0
-		var bmi := MeshInstance3D.new()
-		bmi.mesh = base
-		bmi.material_override = sand_mat
-		bmi.position = Vector3(0, 0.5, 0)
-		island.add_child(bmi)
+		base.top_radius = 9.0 * scale_f
+		base.bottom_radius = 13.0 * scale_f
+		base.height = 2.2
+		Props.add_m(island, base, sand_mat, Vector3(0, 0.5, 0))
 
 		var mound := SphereMesh.new()
-		mound.radius = 7.2 * scale_f
+		mound.radius = 7.6 * scale_f
 		mound.height = 5.4 * scale_f
-		var mmi := MeshInstance3D.new()
-		mmi.mesh = mound
-		mmi.material_override = grass_mat
-		mmi.position = Vector3(0, 1.0, 0)
-		mmi.scale = Vector3(1.0, 0.45, 1.0)
-		island.add_child(mmi)
+		Props.add_m(island, mound, grass_mat, Vector3(0, 1.1, 0), Vector3.ZERO, Vector3(1.0, 0.42, 1.0))
 
-		# Trees on island
-		for tree_i in range(2):
-			var tx := (float(tree_i) - 0.5) * 4.5
-			var tz := float((i + tree_i) % 3 - 1) * 2.5
-			var trunk := CylinderMesh.new()
-			trunk.top_radius = 0.4
-			trunk.bottom_radius = 0.65
-			trunk.height = 5.5
-			var tmi := MeshInstance3D.new()
-			tmi.mesh = trunk
-			tmi.material_override = trunk_mat
-			tmi.position = Vector3(tx, 3.8, tz)
-			island.add_child(tmi)
+		# Place signature biome landmarks & props on the island
+		if biome == "entensee_lagune":
+			if not lighthouse_placed and i >= 4:
+				lighthouse_placed = true
+				var lh := Props.build_lighthouse(1.05)
+				lh["root"].position = Vector3(0, 1.4, 0)
+				island.add_child(lh["root"])
+				parent.lighthouse_beams.append(lh["beam"])
+			else:
+				for k in range(2):
+					var tr := Props.build_fluffy_tree(randf_range(0.85, 1.25))
+					tr.position = Vector3((float(k) - 0.5) * 5.2, 1.4, float((i + k) % 3 - 1) * 3.0)
+					island.add_child(tr)
+				# Extra cheering dock on every 8th island
+				if i % 8 == 3:
+					var dock_info := Props.build_spectator_dock(4)
+					var dock: Node3D = dock_info["root"]
+					parent.add_child(dock)
+					var d_pos := p + right * (side * (half_w + 6.0))
+					dock.look_at_from_position(d_pos, p, Vector3.UP)
+					for spec in dock_info["spectators"]:
+						parent.spectators.append({"node": spec, "base_y": spec.position.y, "phase": randf() * TAU})
 
-			var crown := SphereMesh.new()
-			crown.radius = 2.9
-			crown.height = 5.0
-			var cmi := MeshInstance3D.new()
-			cmi.mesh = crown
-			cmi.material_override = leaf_mat
-			cmi.position = Vector3(tx, 7.2, tz)
-			island.add_child(cmi)
+		elif biome == "schaum_schlucht":
+			for k in range(2):
+				var palm := Props.build_palm_tree(randf_range(0.95, 1.35))
+				palm.position = Vector3((float(k) - 0.5) * 5.0, 1.4, float((i + k) % 3 - 1) * 2.8)
+				palm.rotation.y = randf() * TAU
+				island.add_child(palm)
+			if i % 2 == 0:
+				var u_col := Color(0.96, 0.24, 0.24) if (i % 4 == 0) else Color(0.16, 0.72, 0.96)
+				var umb := Props.build_beach_umbrella(u_col)
+				umb.position = Vector3(2.8, 1.4, 2.5)
+				umb.rotation_degrees = Vector3(8, randf() * 360.0, 0)
+				island.add_child(umb)
+
+		else:
+			# Wildwasser-Riff: dramatic volcanoes & jagged basalt spires!
+			if i % 5 == 2:
+				var volc := Props.build_volcano(randf_range(0.85, 1.25))
+				volc.position = Vector3(0, 1.0, 0)
+				island.add_child(volc)
+			else:
+				var spire_mat := Props.make_mat(Color(0.24, 0.22, 0.28), 0.9)
+				var spire := CylinderMesh.new()
+				spire.top_radius = 0.6 * scale_f
+				spire.bottom_radius = 3.2 * scale_f
+				spire.height = 12.0 * scale_f
+				Props.add_m(island, spire, spire_mat, Vector3(-2.0, 5.5 * scale_f, 1.0), Vector3(6, 0, -8))
+				Props.add_m(island, spire, spire_mat, Vector3(2.5, 4.2 * scale_f, -1.5), Vector3(-5, 0, 10), Vector3(0.8, 0.75, 0.8))
+
+
+static func _build_sky_life(parent: WorldAnimator, curve: Curve3D, track_len: float) -> void:
+	var sky_group := Node3D.new()
+	sky_group.name = "SkyLife"
+	parent.add_child(sky_group)
+
+	# 16 fluffy clouds drifting overhead
+	for i in range(16):
+		var cloud := Props.build_cloud(randf_range(1.2, 2.3))
+		cloud.position = Vector3(
+			randf_range(-280.0, 620.0),
+			randf_range(58.0, 95.0),
+			randf_range(-420.0, 320.0)
+		)
+		sky_group.add_child(cloud)
+		parent.clouds.append(cloud)
+
+	# 7 circling seagulls gliding high over the track
+	for j in range(7):
+		var d := (float(j) / 7.0) * track_len
+		var center := curve.sample_baked(d) + Vector3(0, randf_range(26.0, 42.0), 0)
+		var gull := Props.build_seagull()
+		sky_group.add_child(gull)
+		parent.seagulls.append({
+			"node": gull,
+			"center": center,
+			"radius": randf_range(22.0, 40.0),
+			"speed": randf_range(0.35, 0.62),
+			"angle": randf() * TAU,
+		})

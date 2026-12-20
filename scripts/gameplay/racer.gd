@@ -9,10 +9,10 @@ signal special_triggered(racer: Racer, special_id: String)
 const VisualBuilder = preload("res://scripts/visuals/racer_visual_builder.gd")
 const ProjectileScript = preload("res://scripts/gameplay/projectile.gd")
 
-const NITRO_DURATION: float = 2.0
-const NITRO_SPEED_MULT: float = 1.45
+const NITRO_DURATION: float = 1.0
+const NITRO_SPEED_MULT: float = 2.0
 const POST_STUN_INVULN: float = 1.6
-const SHOOT_COOLDOWN: float = 0.65
+const SHOOT_COOLDOWN: float = 0.45
 const GRAVITY: float = 30.0
 const FAST_SURFACE_MULT: float = 1.38
 const SLOW_SURFACE_MULT: float = 0.65
@@ -89,6 +89,12 @@ var _was_airborne: bool = false
 var _obstacle_alert: float = 0.0
 var _obstacle_look_dir: float = 0.0
 var _obstacle_scan_timer: float = 0.0
+
+# Touch / Mobile input state (driven by TouchControls when active)
+var touch_active: bool = false
+var touch_auto_gas: bool = true
+var touch_steer: float = 0.0
+var touch_brake: bool = false
 
 # AI state
 var _ai_lane_offset: float = 0.0
@@ -173,6 +179,13 @@ func _physics_process(delta: float) -> void:
 	if is_player and not finished:
 		throttle = Input.get_axis("brake", "accelerate")
 		steer = Input.get_axis("steer_right", "steer_left")
+		if touch_active:
+			if absf(touch_steer) > 0.02:
+				steer = clampf(touch_steer, -1.0, 1.0)
+			if touch_brake:
+				throttle = -1.0
+			elif touch_auto_gas and absf(throttle) < 0.05:
+				throttle = 1.0
 		_handle_player_abilities()
 	else:
 		var ai_ctrl := _compute_ai_controls(delta)
@@ -260,8 +273,10 @@ func _handle_player_abilities() -> void:
 		activate_special()
 	if Input.is_action_just_pressed("nitro"):
 		activate_nitro()
-	if Input.is_action_just_pressed("shoot"):
-		fire_shot()
+	if Input.is_action_just_pressed("shoot_homing"):
+		fire_homing_shot()
+	if Input.is_action_just_pressed("shoot_simple"):
+		fire_simple_shot()
 
 
 func _apply_boat_physics(delta: float, throttle: float, steer: float) -> void:
@@ -718,8 +733,12 @@ func can_use_nitro() -> bool:
 	return energy >= GameData.NITRO_ENERGY_COST and stun_timer <= 0.0
 
 
-func can_shoot() -> bool:
-	return energy >= GameData.SHOOT_ENERGY_COST and _shoot_cooldown <= 0.0 and stun_timer <= 0.0
+func can_shoot_simple() -> bool:
+	return energy >= GameData.SIMPLE_SHOOT_ENERGY_COST and _shoot_cooldown <= 0.0 and stun_timer <= 0.0
+
+
+func can_shoot_homing() -> bool:
+	return energy >= GameData.HOMING_SHOOT_ENERGY_COST and _shoot_cooldown <= 0.0 and stun_timer <= 0.0
 
 
 func can_use_special() -> bool:
@@ -734,24 +753,56 @@ func activate_nitro() -> bool:
 	_quack_timer = maxf(_quack_timer, 0.45)
 	_squash_amount = 0.18
 	if is_player:
-		emit_signal("status_event", self, "Nitro!")
+		emit_signal("status_event", self, "Turbo!")
 	return true
 
 
-func fire_shot(angle_offset_rad: float = 0.0, free_shot: bool = false) -> bool:
+func fire_simple_shot(angle_offset_rad: float = 0.0) -> bool:
+	if not can_shoot_simple() or projectiles_parent == null:
+		return false
+	energy = maxf(0.0, energy - GameData.SIMPLE_SHOOT_ENERGY_COST)
+	_shoot_cooldown = SHOOT_COOLDOWN
+	_spawn_projectile(angle_offset_rad, false)
+	return true
+
+
+func fire_homing_shot(angle_offset_rad: float = 0.0, free_shot: bool = false) -> bool:
 	if not free_shot:
-		if not can_shoot() or projectiles_parent == null:
+		if not can_shoot_homing() or projectiles_parent == null:
 			return false
-		energy = maxf(0.0, energy - GameData.SHOOT_ENERGY_COST)
+		energy = maxf(0.0, energy - GameData.HOMING_SHOOT_ENERGY_COST)
 		_shoot_cooldown = SHOOT_COOLDOWN
 	elif projectiles_parent == null:
 		return false
+	_spawn_projectile(angle_offset_rad, true)
+	return true
 
+
+func fire_targeted_homing_shot(target: Node3D) -> void:
+	if projectiles_parent == null or target == null or not is_instance_valid(target):
+		return
+	_quack_timer = maxf(_quack_timer, 0.45)
+	_shoot_recoil = 1.0
+
+	var proj := ProjectileScript.new()
+	proj.shooter = self
+	proj.set_locked_target(target)
+	var to_t := target.global_position - global_position
+	to_t.y = 0.0
+	var dir := to_t.normalized() if to_t.length() > 0.1 else (-global_transform.basis.z).normalized()
+	proj.direction = dir
+	proj.racers_ref = all_racers
+	projectiles_parent.add_child(proj)
+	proj.global_position = global_position + dir * 2.5 + Vector3(0, 0.95, 0)
+
+
+func _spawn_projectile(angle_offset_rad: float, homing: bool) -> void:
 	_quack_timer = maxf(_quack_timer, 0.35)
 	_shoot_recoil = 1.0
 
 	var proj := ProjectileScript.new()
 	proj.shooter = self
+	proj.is_homing = homing
 	var forward := -global_transform.basis.z
 	forward.y = 0.0
 	forward = forward.normalized().rotated(Vector3.UP, angle_offset_rad)
@@ -759,8 +810,6 @@ func fire_shot(angle_offset_rad: float = 0.0, free_shot: bool = false) -> bool:
 	proj.racers_ref = all_racers
 	projectiles_parent.add_child(proj)
 	proj.global_position = global_position + proj.direction * 2.5 + Vector3(0, 0.95, 0)
-
-	return true
 
 
 func activate_special() -> bool:
@@ -781,11 +830,7 @@ func activate_special() -> bool:
 			if is_player:
 				emit_signal("status_event", self, "Wellenbrecher!")
 		"bubble_barrage":
-			fire_shot(-0.24, true)
-			fire_shot(0.0, true)
-			fire_shot(0.24, true)
-			if is_player:
-				emit_signal("status_event", self, "Seifen-Salve!")
+			emit_signal("special_triggered", self, "bubble_barrage")
 		"bubble_magnet":
 			magnet_timer = duck_data.special_duration
 			if is_player:
@@ -918,7 +963,7 @@ func _handle_ai_abilities() -> void:
 	var shoot_cone := float(ai_config.get("shoot_cone", 0.87))
 	var aim_err := float(ai_config.get("shoot_aim_error", 0.07))
 
-	if can_shoot() and randf() < shoot_chance:
+	if (can_shoot_homing() or can_shoot_simple()) and randf() < shoot_chance:
 		var forward := -global_transform.basis.z
 		forward.y = 0.0
 		forward = forward.normalized()
@@ -928,13 +973,16 @@ func _handle_ai_abilities() -> void:
 			var diff: Vector3 = r.global_position - global_position
 			diff.y = 0.0
 			var dist := diff.length()
-			if dist < 40.0 and dist > 3.5:
+			if dist < 44.0 and dist > 3.5:
 				var dir_to_r := diff.normalized()
-				if forward.dot(dir_to_r) > shoot_cone:
-					# Aim directly at target with difficulty-based aim error
+				var dot := forward.dot(dir_to_r)
+				if dot > shoot_cone:
 					var aim_angle := forward.signed_angle_to(dir_to_r, Vector3.UP)
 					aim_angle += randf_range(-aim_err, aim_err)
-					fire_shot(aim_angle, false)
+					if can_shoot_homing() and (dist > 18.0 or randf() < 0.65):
+						fire_homing_shot(aim_angle, false)
+					elif can_shoot_simple():
+						fire_simple_shot(aim_angle)
 					return
 
 	# Use nitro occasionally when below 75% energy so AI also builds up for specials

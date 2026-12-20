@@ -1,7 +1,7 @@
 class_name SoapBubble
 extends Area3D
 
-const RESPAWN_TIME: float = 6.0
+const RESPAWN_TIME: float = 5.0
 
 var _mesh_instance: MeshInstance3D
 var _highlight_instance: MeshInstance3D
@@ -9,7 +9,7 @@ var _collision: CollisionShape3D
 var _active: bool = true
 var _respawn_timer: float = 0.0
 var _bob_phase: float = 0.0
-var _base_y: float = 1.15
+var _spawn_position: Vector3 = Vector3.ZERO
 
 
 func _ready() -> void:
@@ -17,7 +17,7 @@ func _ready() -> void:
 	collision_layer = 4
 	collision_mask = 1
 	_bob_phase = randf() * TAU
-	_base_y = position.y
+	_spawn_position = position
 
 	_build_visual()
 	body_entered.connect(_on_body_entered)
@@ -86,11 +86,12 @@ func _process(delta: float) -> void:
 	if not _active:
 		_respawn_timer -= delta
 		if _respawn_timer <= 0.0:
+			position = _spawn_position
 			_set_active(true)
 		return
 
 	_bob_phase += delta * 2.8
-	position.y = _base_y + sin(_bob_phase) * 0.25
+	position.y = _spawn_position.y + sin(_bob_phase) * 0.25
 	var pulse := 1.0 + sin(_bob_phase * 1.5) * 0.06
 	_mesh_instance.scale = Vector3(pulse, 1.0 / pulse, pulse)
 	rotate_y(delta * 1.1)

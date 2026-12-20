@@ -8,8 +8,9 @@ const TOTAL_LAPS: int = 3
 const TOTAL_RACERS: int = 12
 const MAX_ENERGY: float = 100.0
 const BUBBLE_ENERGY_GAIN: float = 20.0
-const NITRO_ENERGY_COST: float = 25.0
-const SHOOT_ENERGY_COST: float = 30.0
+const NITRO_ENERGY_COST: float = 10.0
+const SIMPLE_SHOOT_ENERGY_COST: float = 5.0
+const HOMING_SHOOT_ENERGY_COST: float = 30.0
 const STUN_DURATION: float = 1.5
 
 # AI Difficulty presets: 0 = Leicht, 1 = Mittel, 2 = Schwer
@@ -147,7 +148,7 @@ func _init_ducks() -> void:
 			"helmet",
 			"bubble_barrage",
 			"Seifen-Salve",
-			"Feuert drei zielsuchende Seifenblasen gleichzeitig!",
+			"Schickt jedem Gegner vor dir einen Zielschuss!",
 			1.0
 		),
 		DuckDataScript.new(
@@ -284,8 +285,9 @@ func _init_tracks() -> void:
 		{"t": 0.88, "lateral": 0.20, "width": 7.0},
 	])
 	t1.bubble_rows.assign([
-		0.05, 0.11, 0.17, 0.23, 0.29, 0.36, 0.43, 0.50,
-		0.56, 0.63, 0.69, 0.75, 0.81, 0.87, 0.93,
+		0.03, 0.07, 0.11, 0.15, 0.19, 0.23, 0.27, 0.31, 0.35, 0.39,
+		0.43, 0.47, 0.51, 0.55, 0.59, 0.63, 0.67, 0.71, 0.75, 0.79,
+		0.83, 0.87, 0.91, 0.95,
 	])
 	t1.obstacles.assign([
 		{"t": 0.09, "lateral": -0.40, "kind": "log"},
@@ -354,8 +356,9 @@ func _init_tracks() -> void:
 		{"t": 0.93, "lateral": 0.15, "width": 6.5},
 	])
 	t2.bubble_rows.assign([
-		0.04, 0.09, 0.15, 0.20, 0.25, 0.31, 0.37, 0.43,
-		0.49, 0.55, 0.61, 0.67, 0.73, 0.79, 0.85, 0.91, 0.96,
+		0.03, 0.07, 0.11, 0.15, 0.19, 0.23, 0.27, 0.31, 0.35, 0.39,
+		0.43, 0.47, 0.51, 0.55, 0.59, 0.63, 0.67, 0.71, 0.75, 0.79,
+		0.83, 0.87, 0.91, 0.95, 0.98,
 	])
 	t2.obstacles.assign([
 		{"t": 0.08, "lateral": -0.35, "kind": "buoy"},
@@ -424,8 +427,9 @@ func _init_tracks() -> void:
 		{"t": 0.94, "lateral": 0.0, "width": 6.5},
 	])
 	t3.bubble_rows.assign([
-		0.04, 0.09, 0.14, 0.19, 0.24, 0.29, 0.35, 0.41, 0.47,
-		0.53, 0.59, 0.65, 0.71, 0.77, 0.83, 0.89, 0.95,
+		0.03, 0.07, 0.11, 0.15, 0.19, 0.23, 0.27, 0.31, 0.35, 0.39,
+		0.43, 0.47, 0.51, 0.55, 0.59, 0.63, 0.67, 0.71, 0.75, 0.79,
+		0.83, 0.87, 0.91, 0.95, 0.98,
 	])
 	t3.obstacles.assign([
 		{"t": 0.08, "lateral": 0.0, "kind": "rock"},
@@ -452,7 +456,8 @@ func _setup_input_actions() -> void:
 	_ensure_action("steer_left", [KEY_A, KEY_LEFT], JOY_BUTTON_DPAD_LEFT)
 	_ensure_action("steer_right", [KEY_D, KEY_RIGHT], JOY_BUTTON_DPAD_RIGHT)
 	_ensure_action("nitro", [KEY_SPACE], JOY_BUTTON_RIGHT_SHOULDER)
-	_ensure_action("shoot", [KEY_F, KEY_E], JOY_BUTTON_X)
+	_ensure_action("shoot_simple", [KEY_F, KEY_E], JOY_BUTTON_X)
+	_ensure_action("shoot_homing", [KEY_R, KEY_C], JOY_BUTTON_LEFT_SHOULDER)
 	_ensure_action("special", [KEY_Q, KEY_SHIFT], JOY_BUTTON_Y)
 	_ensure_action("pause_race", [KEY_ESCAPE], JOY_BUTTON_START)
 
