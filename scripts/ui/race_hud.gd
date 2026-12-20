@@ -42,6 +42,7 @@ var _event_timer: float = 0.0
 var _pulse_time: float = 0.0
 
 var _pause_panel: PanelContainer
+var _touch_toggle_btn: Button
 var _finish_panel: PanelContainer
 var _finish_title: Label
 var _finish_list: Label
@@ -206,14 +207,14 @@ func _build_ui() -> void:
 	_pause_panel.set_anchors_preset(Control.PRESET_CENTER)
 	_pause_panel.offset_left = -165
 	_pause_panel.offset_right = 165
-	_pause_panel.offset_top = -135
-	_pause_panel.offset_bottom = 135
+	_pause_panel.offset_top = -165
+	_pause_panel.offset_bottom = 165
 	_pause_panel.visible = false
 	root.add_child(_pause_panel)
 
 	var p_vbox := VBoxContainer.new()
 	p_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	p_vbox.add_theme_constant_override("separation", 12)
+	p_vbox.add_theme_constant_override("separation", 10)
 	_pause_panel.add_child(p_vbox)
 
 	var p_title := Label.new()
@@ -224,6 +225,8 @@ func _build_ui() -> void:
 	p_vbox.add_child(p_title)
 
 	p_vbox.add_child(_make_menu_button("Weiter", COL_GOLD, COL_GOLD_DARK, COL_NAVY, func(): emit_signal("resume_requested")))
+	_touch_toggle_btn = _make_menu_button(_get_touch_btn_text(), Color(0.89, 0.87, 0.82), COL_CARD_BORDER, COL_NAVY, _on_toggle_touch_mode)
+	p_vbox.add_child(_touch_toggle_btn)
 	p_vbox.add_child(_make_menu_button("Neu starten", COL_OCEAN, COL_OCEAN_DARK, Color.WHITE, func(): emit_signal("restart_requested")))
 	p_vbox.add_child(_make_menu_button("Hauptmenü", Color(0.89, 0.87, 0.82), COL_CARD_BORDER, COL_NAVY, func(): emit_signal("menu_requested")))
 
@@ -298,6 +301,20 @@ func show_event_banner(text: String, color: Color = Color.WHITE) -> void:
 
 func set_paused(is_paused: bool) -> void:
 	_pause_panel.visible = is_paused
+	if is_paused and _touch_toggle_btn:
+		_touch_toggle_btn.text = _get_touch_btn_text()
+
+
+func _get_touch_btn_text() -> String:
+	return "Touch-Steuerung: AN" if GameData.touch_mode else "Touch-Steuerung: AUS"
+
+
+func _on_toggle_touch_mode() -> void:
+	GameData.touch_mode = not GameData.touch_mode
+	if _touch_controls:
+		_touch_controls.set_touch_enabled(GameData.touch_mode)
+	if _touch_toggle_btn:
+		_touch_toggle_btn.text = _get_touch_btn_text()
 
 
 func update_state(player, total_racers: int, race_time: float) -> void:

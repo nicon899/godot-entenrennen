@@ -63,7 +63,8 @@ var tracks: Array = []
 var selected_duck_index: int = 0
 var selected_boat_index: int = 0
 var selected_track_index: int = 0
-var selected_ai_difficulty: int = 1 # Default: Mittel
+var selected_ai_difficulty: int = 1 # Default: Flink
+var touch_mode: bool = false
 
 
 func _ready() -> void:
@@ -71,6 +72,25 @@ func _ready() -> void:
 	_init_ducks()
 	_init_boats()
 	_init_tracks()
+	touch_mode = _detect_touch_device()
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch and not touch_mode:
+		touch_mode = true
+
+
+func _detect_touch_device() -> bool:
+	if DisplayServer.is_touchscreen_available():
+		return true
+	if OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("web_android") or OS.has_feature("web_ios"):
+		return true
+	if OS.has_feature("web"):
+		var js := "Boolean(('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent))"
+		var res = JavaScriptBridge.eval(js)
+		if res != null and bool(res):
+			return true
+	return false
 
 
 func get_selected_duck():

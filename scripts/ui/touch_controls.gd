@@ -17,6 +17,7 @@ var is_enabled: bool = false
 var _steer_pad: Panel
 var _steer_knob: Panel
 var _steer_touch_idx: int = -1
+var _steer_mouse_held: bool = false
 
 var _btn_turbo: Button
 var _btn_simple: Button
@@ -27,20 +28,14 @@ var _btn_pause: Button
 
 
 static func detect_touch_device() -> bool:
-	if DisplayServer.is_touchscreen_available():
-		return true
-	if OS.has_feature("web"):
-		var res = JavaScriptBridge.eval("('ontouchstart' in window) || (navigator.maxTouchPoints > 0)")
-		if typeof(res) == TYPE_BOOL and res:
-			return true
-	return false
+	return GameData.touch_mode
 
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_build_controls()
-	set_touch_enabled(detect_touch_device())
+	set_touch_enabled(GameData.touch_mode)
 
 
 func set_touch_enabled(enabled: bool) -> void:
@@ -50,11 +45,13 @@ func set_touch_enabled(enabled: bool) -> void:
 		steer_value = 0.0
 		brake_held = false
 		_steer_touch_idx = -1
+		_steer_mouse_held = false
 
 
 func _input(event: InputEvent) -> void:
 	# Auto-activate touch UI as soon as the user touches the screen
 	if event is InputEventScreenTouch and not is_enabled:
+		GameData.touch_mode = true
 		set_touch_enabled(true)
 
 	if not is_enabled:
@@ -63,7 +60,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var touch: InputEventScreenTouch = event
 		if touch.pressed:
-			if _steer_touch_idx == -1 and _steer_pad.get_global_rect().grow(18.0).has_point(touch.position):
+			if _steer_touch_idx == -1 and _steer_pad.get_global_rect().grow(22.0).has_point(touch.position):
 				_steer_touch_idx = touch.index
 				_update_steer_from_pos(touch.position)
 		else:
@@ -75,6 +72,19 @@ func _input(event: InputEvent) -> void:
 		var drag: InputEventScreenDrag = event
 		if drag.index == _steer_touch_idx:
 			_update_steer_from_pos(drag.position)
+	elif event is InputEventMouseButton and _steer_touch_idx == -1:
+		var mb: InputEventMouseButton = event
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				if _steer_pad.get_global_rect().grow(18.0).has_point(mb.position):
+					_steer_mouse_held = true
+					_update_steer_from_pos(mb.position)
+			elif _steer_mouse_held:
+				_steer_mouse_held = false
+				steer_value = 0.0
+				_update_knob_visual()
+	elif event is InputEventMouseMotion and _steer_mouse_held and _steer_touch_idx == -1:
+		_update_steer_from_pos(event.position)
 
 
 func _update_steer_from_pos(screen_pos: Vector2) -> void:
