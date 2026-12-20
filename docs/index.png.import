@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://wymjqhb3b8js"
-path="res://.godot/imported/Entenrennen.apple-touch-icon.png-6c858e90e2ad1a0fedb13e094320c0c1.ctex"
+uid="uid://cj3bs1flekmdi"
+path="res://.godot/imported/index.png-0c78d14d192abe5f22f8c25928ca1ab8.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://web/Entenrennen.apple-touch-icon.png"
-dest_files=["res://.godot/imported/Entenrennen.apple-touch-icon.png-6c858e90e2ad1a0fedb13e094320c0c1.ctex"]
+source_file="res://docs/index.png"
+dest_files=["res://.godot/imported/index.png-0c78d14d192abe5f22f8c25928ca1ab8.ctex"]
 
 [params]
 
