@@ -378,7 +378,7 @@ func show_finish_screen(player_place: int, player_time: float, racers: Array) ->
 
 	var lines: Array[String] = []
 	for r in sorted:
-		var tag := "  ★" if r.is_player else ""
+		var tag := "  (Du)" if r.is_player else ""
 		var time_str := _format_time(r.finish_time) if r.finished else "unterwegs"
 		lines.append("%2d.  %s%s   ·   %s" % [r.placement, r.racer_name, tag, time_str])
 	_finish_list.text = "\n".join(lines)

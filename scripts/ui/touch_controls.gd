@@ -123,7 +123,7 @@ func _set_btn_ready(btn: Button, ready: bool) -> void:
 
 func _build_controls() -> void:
 	# --- Top-Center Pause Button (for touch players without Esc key) ---
-	_btn_pause = _make_circle_btn("⏸", 52, Color(0.08, 0.17, 0.30, 0.78), Color.WHITE, 20)
+	_btn_pause = _make_circle_btn("II", 52, Color(0.08, 0.17, 0.30, 0.78), Color.WHITE, 20)
 	_btn_pause.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_btn_pause.offset_left = -26
 	_btn_pause.offset_right = 26
@@ -157,17 +157,17 @@ func _build_controls() -> void:
 
 	# Left & Right directional glyphs inside steering pad
 	var left_lbl := Label.new()
-	left_lbl.text = "◀"
-	left_lbl.position = Vector2(22, 34)
-	left_lbl.add_theme_font_size_override("font_size", 28)
-	left_lbl.add_theme_color_override("font_color", Color(1, 1, 1, 0.65))
+	left_lbl.text = "<"
+	left_lbl.position = Vector2(26, 30)
+	left_lbl.add_theme_font_size_override("font_size", 32)
+	left_lbl.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
 	_steer_pad.add_child(left_lbl)
 
 	var right_lbl := Label.new()
-	right_lbl.text = "▶"
-	right_lbl.position = Vector2(202, 34)
-	right_lbl.add_theme_font_size_override("font_size", 28)
-	right_lbl.add_theme_color_override("font_color", Color(1, 1, 1, 0.65))
+	right_lbl.text = ">"
+	right_lbl.position = Vector2(204, 30)
+	right_lbl.add_theme_font_size_override("font_size", 32)
+	right_lbl.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
 	_steer_pad.add_child(right_lbl)
 
 	# Sliding thumb knob

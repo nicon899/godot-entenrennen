@@ -462,7 +462,7 @@ func _make_selector(on_prev: Callable, on_next: Callable) -> Dictionary:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 
-	var prev_btn := _make_arrow_btn("◀", on_prev)
+	var prev_btn := _make_arrow_btn("<", on_prev)
 	row.add_child(prev_btn)
 
 	var lbl := Label.new()
@@ -472,7 +472,7 @@ func _make_selector(on_prev: Callable, on_next: Callable) -> Dictionary:
 	lbl.add_theme_color_override("font_color", COL_NAVY)
 	row.add_child(lbl)
 
-	var next_btn := _make_arrow_btn("▶", on_next)
+	var next_btn := _make_arrow_btn(">", on_next)
 	row.add_child(next_btn)
 
 	return {"row": row, "label": lbl}
