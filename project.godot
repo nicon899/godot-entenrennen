@@ -23,7 +23,6 @@ GameData="*res://scripts/autoload/game_data.gd"
 
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
-window/handheld/orientation=0
 
 [gui]
 
