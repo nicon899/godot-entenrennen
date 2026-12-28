@@ -93,7 +93,11 @@ static func _build_environment(parent: Node3D, track_data) -> void:
 	sun.light_energy = 1.22
 	if is_volcanic:
 		sun.light_color = Color(1.0, 0.80, 0.58)
-	sun.shadow_enabled = true
+	# Shadows are expensive in WebGL2 Compatibility mode; keep them off on Web and fast on Desktop
+	if not OS.has_feature("web"):
+		sun.shadow_enabled = true
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		sun.directional_shadow_max_distance = 75.0
 	parent.add_child(sun)
 
 	var sky_mat := ProceduralSkyMaterial.new()
@@ -121,10 +125,11 @@ static func _build_environment(parent: Node3D, track_data) -> void:
 
 
 static func _build_water_surface(parent: Node3D, track_data) -> void:
+	var is_web := OS.has_feature("web")
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(1800, 1800)
-	plane.subdivide_width = 96
-	plane.subdivide_depth = 96
+	plane.subdivide_width = 28 if is_web else 56
+	plane.subdivide_depth = 28 if is_web else 56
 
 	var shader := Shader.new()
 	shader.code = """
@@ -137,58 +142,26 @@ uniform vec4 sky_tint : source_color = vec4(0.78, 0.92, 1.0, 1.0);
 
 varying vec3 world_pos;
 
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-float fbm(vec2 p) {
-	float v = 0.0;
-	float a = 0.5;
-	mat2 rot = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8));
-	for (int i = 0; i < 3; i++) {
-		v += a * vnoise(p);
-		p = rot * p * 2.03 + vec2(1.7, 9.2);
-		a *= 0.5;
-	}
-	return v;
-}
-
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float w1 = sin(world_pos.x * 0.09 + world_pos.z * 0.05 + TIME * 1.4) * 0.14;
 	float w2 = cos(world_pos.z * 0.11 - world_pos.x * 0.06 + TIME * 1.1) * 0.12;
-	float w3 = sin((world_pos.x - world_pos.z) * 0.05 + TIME * 0.8) * 0.10;
-	VERTEX.y += w1 + w2 + w3;
+	VERTEX.y += w1 + w2;
 }
 
 void fragment() {
-	vec2 p1 = world_pos.xz * 0.075 + vec2(TIME * 0.18, TIME * 0.12);
-	vec2 p2 = world_pos.xz * 0.13 - vec2(TIME * 0.14, -TIME * 0.16);
-	float n1 = fbm(p1);
-	float n2 = fbm(p2);
-	float waves = (n1 + n2) * 0.5;
+	vec2 p = world_pos.xz;
+	float s1 = sin(p.x * 0.24 + TIME * 0.9 + sin(p.y * 0.17 - TIME * 0.6)) * 0.5 + 0.5;
+	float s2 = cos(p.y * 0.29 - TIME * 0.8 + sin(p.x * 0.21 + TIME * 0.5)) * 0.5 + 0.5;
+	float waves = (s1 + s2) * 0.5;
 
-	// Subtle organic caustic sparkle
-	float caustic = smoothstep(0.62, 0.84, n1 * n2 * 1.75);
-	// Soft Fresnel reflection of the sky at grazing angles
-	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	float caustic = smoothstep(0.68, 0.94, s1 * s2 * 1.35);
+	float ndv = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float fresnel = ndv * ndv * ndv;
 
-	vec3 base_col = mix(deep_color.rgb, shallow_color.rgb, smoothstep(0.25, 0.78, waves));
+	vec3 base_col = mix(deep_color.rgb, shallow_color.rgb, smoothstep(0.22, 0.80, waves));
 	base_col = mix(base_col, sky_tint.rgb, fresnel * 0.42);
-	base_col = mix(base_col, vec3(0.95, 0.99, 1.0), caustic * 0.34);
+	base_col = mix(base_col, vec3(0.95, 0.99, 1.0), caustic * 0.30);
 
 	ALBEDO = base_col;
 	ROUGHNESS = mix(0.22, 0.06, fresnel);
@@ -206,6 +179,7 @@ void fragment() {
 	mi.name = "WaterSurface"
 	mi.mesh = plane
 	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = Vector3(190, -0.08, -70)
 	parent.add_child(mi)
 
@@ -485,13 +459,21 @@ static func _build_track_lane_and_buoys(parent: Node3D, curve: Curve3D, track_le
 	body_mesh.top_radius = 0.50
 	body_mesh.bottom_radius = 0.78
 	body_mesh.height = 1.25
+	body_mesh.radial_segments = 10
+	body_mesh.rings = 1
 
 	var cap_mesh := SphereMesh.new()
 	cap_mesh.radius = 0.28
 	cap_mesh.height = 0.56
+	cap_mesh.radial_segments = 8
+	cap_mesh.rings = 5
 
-	var spacing := 13.5
+	var spacing := 15.0 if OS.has_feature("web") else 13.5
 	var count := int(track_len / spacing)
+
+	var transforms_a: Array[Transform3D] = []
+	var transforms_b: Array[Transform3D] = []
+	var transforms_cap: Array[Transform3D] = []
 
 	for i in range(count):
 		var d := float(i) * spacing
@@ -501,13 +483,36 @@ static func _build_track_lane_and_buoys(parent: Node3D, curve: Curve3D, track_le
 		var p_next := _sample_track_pos(curve, track_len, track_data, d + 2.0)
 		var tangent := Vector3(p_next.x - p.x, 0.0, p_next.z - p.z).normalized()
 		var right := tangent.cross(Vector3.UP).normalized()
-		var mat := mat_a if (i % 2 == 0) else mat_b
+		var is_even := (i % 2 == 0)
 
 		for side: float in [-1.0, 1.0]:
 			var pos: Vector3 = p + right * (side * half_w)
-			Props.add_m(buoys_root, body_mesh, mat, pos + Vector3(0, 0.45, 0))
-			if i % 2 == 0:
-				Props.add_m(buoys_root, cap_mesh, cap_mat, pos + Vector3(0, 1.25, 0))
+			var xf := Transform3D(Basis.IDENTITY, pos + Vector3(0, 0.45, 0))
+			if is_even:
+				transforms_a.append(xf)
+				transforms_cap.append(Transform3D(Basis.IDENTITY, pos + Vector3(0, 1.25, 0)))
+			else:
+				transforms_b.append(xf)
+
+	_add_multimesh(buoys_root, body_mesh, mat_a, transforms_a)
+	_add_multimesh(buoys_root, body_mesh, mat_b, transforms_b)
+	_add_multimesh(buoys_root, cap_mesh, cap_mat, transforms_cap)
+
+
+static func _add_multimesh(parent: Node3D, mesh: Mesh, mat: Material, transforms: Array[Transform3D]) -> void:
+	if transforms.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = transforms.size()
+	for i in range(transforms.size()):
+		mm.set_instance_transform(i, transforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mmi)
 
 
 static func _build_split_dividers(parent: Node3D, curve: Curve3D, track_len: float, track_data) -> void:
@@ -798,7 +803,7 @@ static func _build_biome_scenery(parent: WorldAnimator, curve: Curve3D, track_le
 		sand_mat = Props.make_mat(Color(0.20, 0.18, 0.22), 0.92)
 
 	var lighthouse_placed := false
-	var island_count := 32
+	var island_count := 20 if OS.has_feature("web") else 32
 
 	for i in range(island_count):
 		var t := float(i) / float(island_count)
@@ -985,8 +990,9 @@ static func _build_sky_life(parent: WorldAnimator, curve: Curve3D, track_len: fl
 	sky_group.name = "SkyLife"
 	parent.add_child(sky_group)
 
-	# 16 fluffy clouds drifting overhead
-	for i in range(16):
+	# Fluffy clouds drifting overhead
+	var cloud_count := 10 if OS.has_feature("web") else 16
+	for i in range(cloud_count):
 		var cloud := Props.build_cloud(randf_range(1.2, 2.3))
 		cloud.position = Vector3(
 			randf_range(-280.0, 620.0),

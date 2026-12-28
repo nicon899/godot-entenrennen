@@ -85,6 +85,30 @@ static func _make_emissive_mat(color: Color, energy: float = 1.8, alpha: float =
 
 
 static func _add_mesh(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3 = Vector3.ZERO, rot_deg: Vector3 = Vector3.ZERO, scl: Vector3 = Vector3.ONE) -> MeshInstance3D:
+	if mesh is SphereMesh:
+		var sm := mesh as SphereMesh
+		if sm.radial_segments > 16:
+			sm.radial_segments = 14
+		if sm.rings > 10:
+			sm.rings = 8
+	elif mesh is CylinderMesh:
+		var cm := mesh as CylinderMesh
+		if cm.radial_segments > 16:
+			cm.radial_segments = 14
+		if cm.rings > 2:
+			cm.rings = 1
+	elif mesh is TorusMesh:
+		var tm := mesh as TorusMesh
+		if tm.rings > 20:
+			tm.rings = 18
+		if tm.ring_segments > 10:
+			tm.ring_segments = 8
+	elif mesh is CapsuleMesh:
+		var cap := mesh as CapsuleMesh
+		if cap.radial_segments > 16:
+			cap.radial_segments = 14
+		if cap.rings > 6:
+			cap.rings = 5
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.material_override = mat

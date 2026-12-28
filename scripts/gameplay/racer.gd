@@ -29,9 +29,13 @@ var remote_throttle: float = 0.0
 var remote_steer: float = 0.0
 var _net_target_pos: Vector3 = Vector3.ZERO
 var _net_target_rot_y: float = 0.0
+var _net_target_speed: float = 0.0
+var _net_since_snapshot: float = 0.0
 var _net_has_snapshot: bool = false
 var _net_steer: float = 0.0
 var _bump_cooldown: float = 0.0
+
+const NET_STATE_BYTES: int = 32
 
 var racer_name: String = "Ente"
 var duck_data = null
@@ -44,7 +48,11 @@ var track_curve: Curve3D = null
 var track_length: float = 1.0
 var track_width: float = 20.0
 var all_racers: Array = []
+var all_obstacles: Array = []
+var all_bubbles: Array = []
 var projectiles_parent: Node3D = null
+var _cached_track_offset: float = 0.0
+var _cached_offset_valid: bool = false
 
 # Race state
 var race_started: bool = false
@@ -144,17 +152,20 @@ func setup(p_is_player: bool, p_duck, p_boat, p_track_data, p_curve: Curve3D, p_
 
 
 func _ready() -> void:
-	collision_layer = 1
-	collision_mask = 1
-
-	var col := CollisionShape3D.new()
-	var shape := CapsuleShape3D.new()
-	shape.radius = 0.95
-	shape.height = 2.6
-	col.shape = shape
-	col.rotation_degrees = Vector3(90, 0, 0)
-	col.position = Vector3(0, 0.55, 0)
-	add_child(col)
+	if is_network_puppet:
+		collision_layer = 0
+		collision_mask = 0
+	else:
+		collision_layer = 1
+		collision_mask = 1
+		var col := CollisionShape3D.new()
+		var shape := CapsuleShape3D.new()
+		shape.radius = 0.95
+		shape.height = 2.6
+		col.shape = shape
+		col.rotation_degrees = Vector3(90, 0, 0)
+		col.position = Vector3(0, 0.55, 0)
+		add_child(col)
 
 	if duck_data != null and boat_data != null:
 		var parts := VisualBuilder.build_racer_visual(duck_data, boat_data)
@@ -194,6 +205,7 @@ func _ready() -> void:
 
 func _physics_process(delta: float) -> void:
 	_bob_time += delta
+	_cached_offset_valid = false
 	if _bump_cooldown > 0.0:
 		_bump_cooldown = maxf(0.0, _bump_cooldown - delta)
 	if _waterfall_banner_cd > 0.0:
@@ -289,10 +301,12 @@ func _update_timers(delta: float) -> void:
 
 
 func _update_obstacle_awareness(delta: float) -> void:
+	if not is_player:
+		return
 	_obstacle_scan_timer -= delta
 	if _obstacle_scan_timer > 0.0:
 		return
-	_obstacle_scan_timer = 0.12
+	_obstacle_scan_timer = 0.15
 
 	var found_alert := 0.0
 	var look_dir := 0.0
@@ -300,12 +314,16 @@ func _update_obstacle_awareness(delta: float) -> void:
 		var forward := -global_transform.basis.z
 		forward.y = 0.0
 		forward = forward.normalized()
-		for obs in get_tree().get_nodes_in_group("obstacles"):
+		var obs_list := all_obstacles if not all_obstacles.is_empty() else get_tree().get_nodes_in_group("obstacles")
+		for obs in obs_list:
+			if not is_instance_valid(obs):
+				continue
 			var d_vec: Vector3 = obs.global_position - global_position
 			d_vec.y = 0.0
-			var dist := d_vec.length()
-			if dist > 1.0 and dist < 18.0:
-				var dir_n := d_vec.normalized()
+			var dist_sq := d_vec.length_squared()
+			if dist_sq > 1.0 and dist_sq < 324.0:
+				var dist := sqrt(dist_sq)
+				var dir_n := d_vec / dist
 				if forward.dot(dir_n) > 0.72:
 					var strength := clampf(1.0 - (dist / 18.0), 0.2, 1.0)
 					if strength > found_alert:
@@ -407,7 +425,7 @@ func _handle_boat_bump_collisions() -> void:
 			break
 
 
-func get_net_state() -> Array:
+func encode_net_state(buf: PackedByteArray, offset: int) -> void:
 	var flags: int = 0
 	if nitro_timer > 0.0: flags |= 1
 	if double_speed_timer > 0.0: flags |= 2
@@ -420,39 +438,57 @@ func get_net_state() -> Array:
 	if _fast_zone_count > 0: flags |= 256
 	if _slow_zone_count > 0: flags |= 512
 	if finished: flags |= 1024
-	return [
-		global_position.x,
-		global_position.z,
-		rotation.y,
-		current_speed,
-		global_position.y,
-		vertical_vel,
-		energy,
-		current_lap,
-		placement,
-		_steer_visual,
-		flags,
-		finish_time,
-	]
+
+	buf.encode_float(offset + 0, global_position.x)
+	buf.encode_float(offset + 4, global_position.z)
+	buf.encode_float(offset + 8, global_position.y)
+	buf.encode_float(offset + 12, rotation.y)
+	buf.encode_float(offset + 16, current_speed)
+	buf.encode_s16(offset + 20, clampi(int(round(vertical_vel * 100.0)), -32000, 32000))
+	buf.encode_u16(offset + 22, flags)
+	buf.encode_u8(offset + 24, clampi(int(round(energy)), 0, 255))
+	buf.encode_u8(offset + 25, (clampi(current_lap, 0, 15) << 4) | clampi(placement, 0, 15))
+	buf.encode_s8(offset + 26, clampi(int(round(_steer_visual * 100.0)), -127, 127))
+	buf.encode_u8(offset + 27, 0)
+	buf.encode_float(offset + 28, finish_time)
 
 
-func apply_net_state(s: Array) -> void:
-	if s.size() < 12:
+func decode_net_state(buf: PackedByteArray, offset: int) -> void:
+	if offset + NET_STATE_BYTES > buf.size():
 		return
-	var tx := float(s[0])
-	var tz := float(s[1])
-	var ty := float(s[4])
+	var tx := buf.decode_float(offset + 0)
+	var tz := buf.decode_float(offset + 4)
+	var ty := buf.decode_float(offset + 8)
 	var new_pos := Vector3(tx, ty, tz)
-	var new_rot_y := float(s[2])
+	var new_rot_y := buf.decode_float(offset + 12)
+	var new_speed := buf.decode_float(offset + 16)
+	var new_vvel := float(buf.decode_s16(offset + 20)) * 0.01
+	var flags := buf.decode_u16(offset + 22)
+	var new_energy := float(buf.decode_u8(offset + 24))
+	var lap_place := buf.decode_u8(offset + 25)
+	var new_lap := (lap_place >> 4) & 15
+	var new_place := lap_place & 15
+	var new_steer := float(buf.decode_s8(offset + 26)) * 0.01
+	var new_finish_time := buf.decode_float(offset + 28)
 
-	if not _net_has_snapshot or global_position.distance_to(new_pos) > 14.0:
+	var dist := global_position.distance_to(new_pos)
+	if not _net_has_snapshot or dist > 12.0:
 		global_position = new_pos
 		rotation.y = new_rot_y
+		current_speed = new_speed
+
 	_net_target_pos = new_pos
 	_net_target_rot_y = new_rot_y
+	_net_target_speed = new_speed
+	_net_since_snapshot = 0.0
 	_net_has_snapshot = true
 
-	current_speed = float(s[3])
+	if not is_player:
+		current_speed = new_speed
+		vertical_vel = new_vvel
+	else:
+		vertical_vel = lerpf(vertical_vel, new_vvel, 0.5)
+
 	if track_data != null and track_data.has_elevation and track_curve != null:
 		var off := track_curve.get_closest_offset(Vector3(tx, 0.0, tz))
 		var t_val := clampf(off / track_length, 0.0, 1.0)
@@ -461,13 +497,12 @@ func apply_net_state(s: Array) -> void:
 	else:
 		water_base_y = 0.0
 		height_y = maxf(0.0, ty)
-	vertical_vel = float(s[5])
-	energy = float(s[6])
-	current_lap = int(s[7])
-	placement = int(s[8])
-	_net_steer = float(s[9])
 
-	var flags := int(s[10])
+	energy = new_energy
+	current_lap = new_lap
+	placement = new_place
+	_net_steer = new_steer
+
 	nitro_timer = 0.25 if (flags & 1) != 0 else 0.0
 	double_speed_timer = 0.25 if (flags & 2) != 0 else 0.0
 	unstoppable_timer = 0.25 if (flags & 4) != 0 else 0.0
@@ -486,7 +521,7 @@ func apply_net_state(s: Array) -> void:
 	_fast_zone_count = 1 if (flags & 256) != 0 else 0
 	_slow_zone_count = 1 if (flags & 512) != 0 else 0
 	finished = (flags & 1024) != 0
-	finish_time = float(s[11])
+	finish_time = new_finish_time
 
 
 func _update_puppet(delta: float) -> void:
@@ -501,9 +536,86 @@ func _update_puppet(delta: float) -> void:
 	if _shoot_recoil > 0.0:
 		_shoot_recoil = maxf(0.0, _shoot_recoil - delta * 4.5)
 
+	_net_since_snapshot += delta
+
+	# Local client-side prediction for our own boat so steering & gas feel instant!
+	if is_player and race_started and not finished and stun_timer <= 0.0:
+		var throttle := Input.get_axis("brake", "accelerate")
+		var steer := Input.get_axis("steer_right", "steer_left")
+		if touch_active:
+			if absf(touch_steer) > 0.02:
+				steer = clampf(touch_steer, -1.0, 1.0)
+			if touch_brake:
+				throttle = -1.0
+			elif touch_auto_gas and absf(throttle) < 0.05:
+				throttle = 1.0
+
+		var base_max: float = boat_data.max_speed
+		var base_accel: float = boat_data.acceleration
+		var base_handling: float = boat_data.handling
+		var speed_mult := 1.0
+		if double_speed_timer > 0.0:
+			speed_mult *= 2.0
+		if nitro_timer > 0.0:
+			speed_mult *= NITRO_SPEED_MULT
+		if magnet_timer > 0.0:
+			speed_mult *= 1.25
+		if mini_timer > 0.0:
+			speed_mult *= 0.60
+		if height_y <= 0.4:
+			if _fast_zone_count > 0:
+				speed_mult *= FAST_SURFACE_MULT
+			elif _slow_zone_count > 0 and unstoppable_timer <= 0.0:
+				speed_mult *= SLOW_SURFACE_MULT
+
+		var effective_max := base_max * speed_mult
+		var is_boosting := (nitro_timer > 0.0 or double_speed_timer > 0.0)
+		var effective_accel := base_accel * (1.7 if is_boosting else 1.0)
+		if is_boosting:
+			throttle = maxf(throttle, 1.0)
+
+		if throttle > 0.05:
+			current_speed = move_toward(current_speed, effective_max * throttle, effective_accel * delta)
+		elif throttle < -0.05:
+			current_speed = move_toward(current_speed, -base_max * 0.35, effective_accel * 1.4 * delta)
+		else:
+			current_speed = move_toward(current_speed, 0.0, base_accel * 0.55 * delta)
+
+		var air_steer := 0.55 if height_y > 0.25 else 1.0
+		var turn_factor := clampf(absf(current_speed) / 8.0, 0.35, 1.0)
+		var reverse_sign := -1.0 if current_speed < -0.5 else 1.0
+		rotate_y(steer * base_handling * turn_factor * reverse_sign * air_steer * delta)
+
+		var forward := -global_transform.basis.z
+		forward.y = 0.0
+		forward = forward.normalized()
+		global_position += forward * current_speed * delta
+		_keep_within_track_bounds(delta)
+
+		# Smoothly reconcile toward host authoritative state without snapping
+		if _net_has_snapshot:
+			var host_fwd := Vector3(-sin(_net_target_rot_y), 0.0, -cos(_net_target_rot_y))
+			var extrap_t := minf(_net_since_snapshot, 0.14)
+			var host_est := _net_target_pos + host_fwd * (_net_target_speed * extrap_t)
+			var err_xz := Vector2(host_est.x - global_position.x, host_est.z - global_position.z).length()
+			var corr_rate := 10.0 if err_xz > 3.0 else 5.5
+			var w := 1.0 - exp(-corr_rate * delta)
+			global_position.x = lerpf(global_position.x, host_est.x, w)
+			global_position.z = lerpf(global_position.z, host_est.z, w)
+			global_position.y = lerpf(global_position.y, _net_target_pos.y, 1.0 - exp(-14.0 * delta))
+			rotation.y = lerp_angle(rotation.y, _net_target_rot_y, 1.0 - exp(-5.0 * delta))
+			current_speed = lerpf(current_speed, _net_target_speed, 1.0 - exp(-6.0 * delta))
+
+		_update_visual_animation(delta, steer)
+		return
+
+	# Remote puppets (or local player while stunned/finished/countdown): smooth dead-reckoning!
 	if _net_has_snapshot:
-		var lerp_w := minf(1.0, delta * 18.0)
-		global_position = global_position.lerp(_net_target_pos, lerp_w)
+		var host_fwd := Vector3(-sin(_net_target_rot_y), 0.0, -cos(_net_target_rot_y))
+		var extrap_t := minf(_net_since_snapshot, 0.16)
+		var est_pos := _net_target_pos + host_fwd * (_net_target_speed * extrap_t)
+		var lerp_w := 1.0 - exp(-14.0 * delta)
+		global_position = global_position.lerp(est_pos, lerp_w)
 		rotation.y = lerp_angle(rotation.y, _net_target_rot_y, lerp_w)
 
 	if stun_timer > 0.0:
@@ -515,7 +627,10 @@ func _update_puppet(delta: float) -> void:
 func _get_closest_track_offset() -> float:
 	if track_curve == null:
 		return 0.0
-	return track_curve.get_closest_offset(Vector3(global_position.x, 0.0, global_position.z))
+	if not _cached_offset_valid:
+		_cached_track_offset = track_curve.get_closest_offset(Vector3(global_position.x, 0.0, global_position.z))
+		_cached_offset_valid = true
+	return _cached_track_offset
 
 
 func _update_jump_physics(delta: float) -> void:
@@ -611,12 +726,13 @@ func get_effective_half_width(t: float) -> float:
 func _update_magnet_and_shield(delta: float) -> void:
 	# Blitz-Benni: Bubble Magnet pulls active soap bubbles within 22m
 	if magnet_timer > 0.0:
-		for node in get_tree().get_nodes_in_group("soap_bubbles"):
-			if not node.has_method("is_active") or not node.is_active():
+		var bubbles_list := all_bubbles if not all_bubbles.is_empty() else get_tree().get_nodes_in_group("soap_bubbles")
+		for node in bubbles_list:
+			if not is_instance_valid(node) or not node.has_method("is_active") or not node.is_active():
 				continue
-			var d := global_position.distance_to(node.global_position)
-			if d < 22.0:
-				if d < 2.6:
+			var d_sq := global_position.distance_squared_to(node.global_position)
+			if d_sq < 484.0:
+				if d_sq < 6.76:
 					node.collect_by(self)
 				else:
 					var pull_dir: Vector3 = (global_position - node.global_position).normalized()
@@ -830,7 +946,7 @@ func _update_visual_animation(delta: float, steer: float) -> void:
 		_dizzy_stars.visible = false
 
 	if invuln_timer > 0.0:
-		_visual_root.visible = int(invuln_timer * 14.0) % 2 == 0
+		_visual_root.visible = int(_bob_time * 14.0) % 2 == 0
 	else:
 		_visual_root.visible = true
 
@@ -1109,7 +1225,7 @@ func _compute_ai_controls(delta: float) -> Vector2:
 		_ai_lane_offset = randf_range(-0.55, 0.55)
 		_ai_split_side = -1.0 if randf() < 0.5 else 1.0
 
-	var curr_offset := _get_closest_track_offset()
+	var curr_offset := _prev_track_t * track_length if _prev_track_t > 0.0 else _get_closest_track_offset()
 	var lookahead := fmod(curr_offset + 22.0, track_length)
 	var look_t := lookahead / track_length
 	var target_pos := track_curve.sample_baked(lookahead)
@@ -1146,16 +1262,21 @@ func _compute_ai_controls(delta: float) -> Vector2:
 	var avoid_range := float(ai_config.get("avoid_range", 20.0))
 	if unstoppable_timer <= 0.0 and avoid_strength > 0.05:
 		var nearest_obs: Node3D = null
-		var nearest_d := avoid_range
-		for obs in get_tree().get_nodes_in_group("obstacles"):
+		var nearest_d_sq := avoid_range * avoid_range
+		var obs_list := all_obstacles if not all_obstacles.is_empty() else get_tree().get_nodes_in_group("obstacles")
+		for obs in obs_list:
+			if not is_instance_valid(obs):
+				continue
 			var d_vec: Vector3 = obs.global_position - global_position
 			d_vec.y = 0.0
-			var dist := d_vec.length()
-			if dist > 1.5 and dist < nearest_d:
-				if forward.dot(d_vec.normalized()) > 0.78:
-					nearest_d = dist
+			var dist_sq := d_vec.length_squared()
+			if dist_sq > 2.25 and dist_sq < nearest_d_sq:
+				var dist := sqrt(dist_sq)
+				if forward.dot(d_vec / dist) > 0.78:
+					nearest_d_sq = dist_sq
 					nearest_obs = obs
 		if nearest_obs != null:
+			var nearest_d := sqrt(nearest_d_sq)
 			var obs_dir: Vector3 = (nearest_obs.global_position - global_position)
 			obs_dir.y = 0.0
 			var obs_angle := forward.signed_angle_to(obs_dir.normalized(), Vector3.UP)

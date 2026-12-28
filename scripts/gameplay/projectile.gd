@@ -21,6 +21,61 @@ var _age: float = 0.0
 var _mesh: MeshInstance3D
 var _ring: MeshInstance3D
 
+static var _shared: Dictionary = {}
+
+
+static func _ensure_shared() -> void:
+	if not _shared.is_empty():
+		return
+	var homing_mat := StandardMaterial3D.new()
+	homing_mat.albedo_color = Color(1.0, 0.25, 0.72, 0.94)
+	homing_mat.emission_enabled = true
+	homing_mat.emission = Color(1.0, 0.18, 0.62)
+	homing_mat.emission_energy_multiplier = 2.8
+	homing_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	var simple_mat := StandardMaterial3D.new()
+	simple_mat.albedo_color = Color(0.32, 0.88, 1.0, 0.90)
+	simple_mat.emission_enabled = true
+	simple_mat.emission = Color(0.25, 0.84, 1.0)
+	simple_mat.emission_energy_multiplier = 2.0
+	simple_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	var homing_sphere := SphereMesh.new()
+	homing_sphere.radius = 0.58
+	homing_sphere.height = 1.16
+	homing_sphere.radial_segments = 12
+	homing_sphere.rings = 7
+
+	var simple_sphere := SphereMesh.new()
+	simple_sphere.radius = 0.42
+	simple_sphere.height = 0.84
+	simple_sphere.radial_segments = 12
+	simple_sphere.rings = 7
+
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.albedo_color = Color(1.0, 0.88, 0.22, 0.9)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(1.0, 0.82, 0.16)
+	ring_mat.emission_energy_multiplier = 2.4
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.68
+	torus.outer_radius = 0.82
+	torus.rings = 16
+	torus.ring_segments = 8
+
+	_shared = {
+		"homing_mat": homing_mat,
+		"simple_mat": simple_mat,
+		"homing_sphere": homing_sphere,
+		"simple_sphere": simple_sphere,
+		"ring_mat": ring_mat,
+		"torus": torus,
+	}
+
 
 func set_locked_target(target: Node3D) -> void:
 	_locked_target = target
@@ -37,48 +92,24 @@ func _ready() -> void:
 
 
 func _build_visual() -> void:
+	_ensure_shared()
 	var shape := SphereShape3D.new()
 	shape.radius = 0.85 if is_homing else 0.65
 	var col := CollisionShape3D.new()
 	col.shape = shape
 	add_child(col)
 
-	var mat := StandardMaterial3D.new()
-	if is_homing:
-		mat.albedo_color = Color(1.0, 0.25, 0.72, 0.94)
-		mat.emission_enabled = true
-		mat.emission = Color(1.0, 0.18, 0.62)
-		mat.emission_energy_multiplier = 2.8
-	else:
-		mat.albedo_color = Color(0.32, 0.88, 1.0, 0.90)
-		mat.emission_enabled = true
-		mat.emission = Color(0.25, 0.84, 1.0)
-		mat.emission_energy_multiplier = 2.0
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-
-	var sphere := SphereMesh.new()
-	var rad := 0.58 if is_homing else 0.42
-	sphere.radius = rad
-	sphere.height = rad * 2.0
 	_mesh = MeshInstance3D.new()
-	_mesh.mesh = sphere
-	_mesh.material_override = mat
+	_mesh.mesh = _shared["homing_sphere"] if is_homing else _shared["simple_sphere"]
+	_mesh.material_override = _shared["homing_mat"] if is_homing else _shared["simple_mat"]
+	_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_mesh)
 
 	if is_homing:
-		var ring_mat := StandardMaterial3D.new()
-		ring_mat.albedo_color = Color(1.0, 0.88, 0.22, 0.9)
-		ring_mat.emission_enabled = true
-		ring_mat.emission = Color(1.0, 0.82, 0.16)
-		ring_mat.emission_energy_multiplier = 2.4
-		ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		var torus := TorusMesh.new()
-		torus.inner_radius = 0.68
-		torus.outer_radius = 0.82
 		_ring = MeshInstance3D.new()
-		_ring.mesh = torus
-		_ring.material_override = ring_mat
+		_ring.mesh = _shared["torus"]
+		_ring.material_override = _shared["ring_mat"]
+		_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(_ring)
 
 

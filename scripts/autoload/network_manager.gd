@@ -21,18 +21,23 @@ const INFO_HASH_PREFIX: String = "entenrennen-v1-" # 15 chars + 5 char code = ex
 const PUBLIC_TRACKERS: Array[String] = [
 	"wss://tracker.openwebtorrent.com",
 	"wss://tracker.webtorrent.dev",
+	"wss://tracker.files.fm:7073/announce",
 	"wss://tracker.btorrent.xyz",
 ]
 
 const DEFAULT_ICE_SERVERS: Array = [
-	{"urls": ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]},
+	{"urls": ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun2.l.google.com:19302"]},
 	{"urls": ["stun:stun.cloudflare.com:3478"]},
 ]
 
 const OFFER_POOL_SIZE: int = 3
-const ANNOUNCE_INTERVAL: float = 18.0
-const ICE_GATHER_TIMEOUT: float = 1.4
-const JOIN_TIMEOUT: float = 20.0
+const HOST_ANNOUNCE_INTERVAL: float = 3.0
+const CLIENT_ANNOUNCE_INTERVAL: float = 2.5
+const TRACKER_RECONNECT_DELAY: float = 5.0
+const ICE_GATHER_TIMEOUT: float = 2.5
+const ICE_SRFLX_GRACE: float = 0.35
+const PEER_CONNECT_TIMEOUT: float = 12.0
+const JOIN_TIMEOUT: float = 25.0
 
 # Public multiplayer state
 var is_multiplayer: bool = false
@@ -63,10 +68,11 @@ var _info_hash: String = ""
 var _trackers: Array[Dictionary] = []
 var _connected_tracker_count: int = 0
 
-# Host offer pool: offer_id -> { "client_id": int, "pc": WebRTCPeerConnection, "sdp": String, "ready": bool, "used": bool, "gather_timer": float }
+# Host offer pool: offer_id -> { "client_id": int, "pc": WebRTCPeerConnection, "sdp": String, "ready": bool, "used": bool, "gather_timer": float, "got_srflx": bool }
 var _host_offers: Dictionary = {}
 var _next_client_id: int = 2
 var _peer_connections: Dictionary = {} # client_id -> WebRTCPeerConnection
+var _pending_peer_timers: Dictionary = {} # client_id -> float (countdown until ghost peer cleanup)
 
 # Client join state
 var _client_pc: WebRTCPeerConnection = null
@@ -374,6 +380,7 @@ func _connect_trackers() -> void:
 				"announced": false,
 				"last_announce": -999.0,
 				"was_open": false,
+				"retry_at": 0.0,
 			})
 
 
@@ -398,6 +405,7 @@ func _close_all_peer_connections() -> void:
 		if pc != null:
 			pc.close()
 	_peer_connections.clear()
+	_pending_peer_timers.clear()
 
 	if _client_pc != null:
 		_client_pc.close()
@@ -405,6 +413,8 @@ func _close_all_peer_connections() -> void:
 
 
 func _poll_trackers(_delta: float) -> void:
+	if _in_race:
+		return
 	var open_count := 0
 	var now := Time.get_ticks_msec() / 1000.0
 
@@ -413,8 +423,21 @@ func _poll_trackers(_delta: float) -> void:
 		ws.poll()
 		var state := ws.get_ready_state()
 
+		if state == WebSocketPeer.STATE_CLOSED:
+			tr["was_open"] = false
+			tr["announced"] = false
+			if float(tr["retry_at"]) <= 0.0:
+				tr["retry_at"] = now + TRACKER_RECONNECT_DELAY
+			elif now >= float(tr["retry_at"]):
+				tr["retry_at"] = 0.0
+				var new_ws := WebSocketPeer.new()
+				if new_ws.connect_to_url(String(tr["url"])) == OK:
+					tr["ws"] = new_ws
+			continue
+
 		if state == WebSocketPeer.STATE_OPEN:
 			open_count += 1
+			tr["retry_at"] = 0.0
 			if not tr["was_open"]:
 				tr["was_open"] = true
 				_update_tracker_status(open_count)
@@ -423,15 +446,17 @@ func _poll_trackers(_delta: float) -> void:
 				var raw := ws.get_packet().get_string_from_utf8()
 				_handle_tracker_message(raw, tr)
 
-			# Send initial or periodic announce
-			var interval := ANNOUNCE_INTERVAL if tr["announced"] else 0.5
-			if now - float(tr["last_announce"]) >= interval:
-				if _is_host_role:
-					if not _in_race and _has_ready_host_offer():
+			# Send initial or frequent periodic announce while in lobby
+			if _is_host_role:
+				var h_interval := HOST_ANNOUNCE_INTERVAL if tr["announced"] else 0.35
+				if now - float(tr["last_announce"]) >= h_interval:
+					if _has_ready_host_offer():
 						_send_host_announce(tr)
 						tr["announced"] = true
 						tr["last_announce"] = now
-				else:
+			else:
+				var c_interval := CLIENT_ANNOUNCE_INTERVAL if tr["announced"] else 0.35
+				if now - float(tr["last_announce"]) >= c_interval:
 					if not _handshake_complete and _client_pc == null:
 						_send_client_announce(tr)
 						tr["announced"] = true
@@ -495,6 +520,7 @@ func _create_single_host_offer() -> void:
 		"ready": false,
 		"used": false,
 		"gather_timer": 0.0,
+		"got_srflx": false,
 	}
 	_host_offers[offer_id] = entry
 
@@ -507,12 +533,34 @@ func _create_single_host_offer() -> void:
 	pc.ice_candidate_created.connect(func(media: String, index: int, cand_name: String):
 		if _host_offers.has(offer_id) and not _host_offers[offer_id]["ready"]:
 			_host_offers[offer_id]["sdp"] = _append_ice_candidate_to_sdp(_host_offers[offer_id]["sdp"], media, index, cand_name)
+			if (cand_name.find("typ srflx") >= 0 or cand_name.find("typ relay") >= 0) and not _host_offers[offer_id]["got_srflx"]:
+				_host_offers[offer_id]["got_srflx"] = true
+				_host_offers[offer_id]["gather_timer"] = minf(float(_host_offers[offer_id]["gather_timer"]), ICE_SRFLX_GRACE)
 	)
 
 	pc.create_offer()
 
 
 func _poll_host_offers(delta: float) -> void:
+	# Clean up pending peers that never finished WebRTC handshake
+	var expired_cids: Array = []
+	for cid in _pending_peer_timers.keys():
+		_pending_peer_timers[cid] = float(_pending_peer_timers[cid]) - delta
+		if float(_pending_peer_timers[cid]) <= 0.0:
+			expired_cids.append(cid)
+	for cid in expired_cids:
+		_pending_peer_timers.erase(cid)
+		if not players.has(cid):
+			if _rtc_peer != null:
+				_rtc_peer.remove_peer(cid)
+			if _peer_connections.has(cid):
+				_peer_connections[cid].close()
+				_peer_connections.erase(cid)
+			_refill_host_offers()
+
+	if _in_race:
+		return
+
 	var newly_ready := false
 	for oid in _host_offers.keys():
 		var o: Dictionary = _host_offers[oid]
@@ -622,6 +670,7 @@ func _handle_tracker_message(raw: String, _tr: Dictionary) -> void:
 				var pc: WebRTCPeerConnection = o["pc"]
 				var cid: int = o["client_id"]
 				_peer_connections[cid] = pc
+				_pending_peer_timers[cid] = PEER_CONNECT_TIMEOUT
 				pc.set_remote_description("answer", String(ans["sdp"]))
 				_host_offers.erase(oid)
 				_refill_host_offers()
@@ -669,6 +718,8 @@ func _handle_tracker_message(raw: String, _tr: Dictionary) -> void:
 			_client_pc.ice_candidate_created.connect(func(media: String, index: int, cand_name: String):
 				if not _client_answer_sent and not _client_answer_sdp.is_empty():
 					_client_answer_sdp = _append_ice_candidate_to_sdp(_client_answer_sdp, media, index, cand_name)
+					if cand_name.find("typ srflx") >= 0 or cand_name.find("typ relay") >= 0:
+						_client_gather_timer = minf(_client_gather_timer, ICE_SRFLX_GRACE)
 			)
 
 			_client_pc.set_remote_description("offer", String(off["sdp"]))
@@ -698,6 +749,7 @@ func _send_client_answer() -> void:
 
 func _on_mp_peer_connected(peer_id: int) -> void:
 	if _is_host_role:
+		_pending_peer_timers.erase(peer_id)
 		if not players.has(peer_id):
 			players[peer_id] = {
 				"name": "Spieler %d" % peer_id,

@@ -167,36 +167,26 @@ func _build_3d_preview_stage() -> void:
 	we.environment = env
 	add_child(we)
 
-	# Animated organic shimmering water
+	# Animated organic shimmering water (lightweight WebGL-friendly shader)
 	var water_shader := Shader.new()
 	water_shader.code = """
 shader_type spatial;
 render_mode specular_schlick_ggx;
 varying vec3 wp;
-float h21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-float vn(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
-}
 void vertex() {
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	VERTEX.y += sin(wp.x * 0.22 + wp.z * 0.14 + TIME * 1.4) * 0.07 + cos(wp.z * 0.18 - wp.x * 0.10 + TIME * 1.1) * 0.06;
 }
 void fragment() {
-	float n1 = vn(wp.xz * 0.22 + vec2(TIME * 0.22, TIME * 0.14));
-	float n2 = vn(wp.xz * 0.38 - vec2(TIME * 0.16, -TIME * 0.20));
+	float n1 = sin(wp.x * 0.42 + TIME * 0.9 + sin(wp.z * 0.30 - TIME * 0.6)) * 0.5 + 0.5;
+	float n2 = cos(wp.z * 0.48 - TIME * 0.8 + sin(wp.x * 0.34 + TIME * 0.5)) * 0.5 + 0.5;
 	float w = (n1 + n2) * 0.5;
-	float caustic = smoothstep(0.60, 0.85, n1 * n2 * 1.8);
-	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	vec3 col = mix(vec3(0.05, 0.36, 0.62), vec3(0.14, 0.68, 0.88), smoothstep(0.25, 0.78, w));
+	float caustic = smoothstep(0.68, 0.94, n1 * n2 * 1.35);
+	float ndv = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float fresnel = ndv * ndv * ndv;
+	vec3 col = mix(vec3(0.05, 0.36, 0.62), vec3(0.14, 0.68, 0.88), smoothstep(0.22, 0.80, w));
 	col = mix(col, vec3(0.78, 0.93, 1.0), fresnel * 0.42);
-	ALBEDO = mix(col, vec3(0.96, 0.99, 1.0), caustic * 0.32);
+	ALBEDO = mix(col, vec3(0.96, 0.99, 1.0), caustic * 0.28);
 	ROUGHNESS = mix(0.20, 0.06, fresnel);
 	METALLIC = 0.06;
 }
@@ -205,11 +195,13 @@ void fragment() {
 	water_mat.shader = water_shader
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(360, 360)
-	plane.subdivide_width = 48
-	plane.subdivide_depth = 48
+	var subdiv := 24 if OS.has_feature("web") else 40
+	plane.subdivide_width = subdiv
+	plane.subdivide_depth = subdiv
 	var wmi := MeshInstance3D.new()
 	wmi.mesh = plane
 	wmi.material_override = water_mat
+	wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	wmi.position = Vector3(0, -0.06, 0)
 	add_child(wmi)
 

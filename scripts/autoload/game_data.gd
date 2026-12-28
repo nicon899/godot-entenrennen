@@ -75,6 +75,24 @@ func _ready() -> void:
 	_init_boats()
 	_init_tracks()
 	touch_mode = _detect_touch_device()
+	_apply_web_performance_defaults()
+
+
+func _apply_web_performance_defaults() -> void:
+	if not OS.has_feature("web"):
+		return
+	var vp := get_viewport()
+	if vp == null:
+		return
+	# Cap 3D render resolution on HiDPI / Retina / mobile browsers so WebGL2 stays smooth
+	var dpr := 1.0
+	var js_dpr = JavaScriptBridge.eval("window.devicePixelRatio || 1")
+	if js_dpr != null:
+		dpr = maxf(1.0, float(js_dpr))
+	if dpr > 1.25:
+		vp.scaling_3d_scale = clampf(1.0 / dpr, 0.55, 0.80)
+	else:
+		vp.scaling_3d_scale = 0.85
 
 
 func _input(event: InputEvent) -> void:

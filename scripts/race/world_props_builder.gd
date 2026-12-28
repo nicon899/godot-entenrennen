@@ -2,15 +2,26 @@ class_name WorldPropsBuilder
 extends RefCounted
 
 
+static var _mat_cache: Dictionary = {}
+static var _emissive_cache: Dictionary = {}
+
+
 static func make_mat(color: Color, roughness: float = 0.55, metallic: float = 0.04) -> StandardMaterial3D:
+	var key := "%d_%d_%d_%d_%d" % [int(color.r * 255), int(color.g * 255), int(color.b * 255), int(roughness * 100), int(metallic * 100)]
+	if _mat_cache.has(key):
+		return _mat_cache[key]
 	var m := StandardMaterial3D.new()
 	m.albedo_color = color
 	m.roughness = roughness
 	m.metallic = metallic
+	_mat_cache[key] = m
 	return m
 
 
 static func make_emissive(color: Color, energy: float = 1.8, alpha: float = 1.0) -> StandardMaterial3D:
+	var key := "%d_%d_%d_%d_%d" % [int(color.r * 255), int(color.g * 255), int(color.b * 255), int(energy * 20), int(alpha * 100)]
+	if _emissive_cache.has(key):
+		return _emissive_cache[key]
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(color.r, color.g, color.b, alpha)
 	m.emission_enabled = true
@@ -19,16 +30,36 @@ static func make_emissive(color: Color, energy: float = 1.8, alpha: float = 1.0)
 	if alpha < 0.99:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_emissive_cache[key] = m
 	return m
 
 
 static func add_m(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3 = Vector3.ZERO, rot_deg: Vector3 = Vector3.ZERO, scl: Vector3 = Vector3.ONE) -> MeshInstance3D:
+	if mesh is SphereMesh:
+		var sm := mesh as SphereMesh
+		if sm.radial_segments > 14:
+			sm.radial_segments = 12
+		if sm.rings > 8:
+			sm.rings = 7
+	elif mesh is CylinderMesh:
+		var cm := mesh as CylinderMesh
+		if cm.radial_segments > 14:
+			cm.radial_segments = 12
+		if cm.rings > 2:
+			cm.rings = 1
+	elif mesh is TorusMesh:
+		var tm := mesh as TorusMesh
+		if tm.rings > 18:
+			tm.rings = 16
+		if tm.ring_segments > 10:
+			tm.ring_segments = 8
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.material_override = mat
 	mi.position = pos
 	mi.rotation_degrees = rot_deg
 	mi.scale = scl
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 	return mi
 

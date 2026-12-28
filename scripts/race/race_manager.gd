@@ -4,8 +4,8 @@ const TrackBuilderScript = preload("res://scripts/race/track_builder.gd")
 const RacerScript = preload("res://scripts/gameplay/racer.gd")
 const ProjectileScript = preload("res://scripts/gameplay/projectile.gd")
 
-const SNAPSHOT_INTERVAL: float = 0.033 # 30 Hz state sync
-const INPUT_SEND_INTERVAL: float = 0.033 # 30 Hz client input sync
+const SNAPSHOT_INTERVAL: float = 0.05 # 20 Hz compact binary state sync
+const INPUT_SEND_INTERVAL: float = 0.05 # 20 Hz client input heartbeat (immediate on change)
 
 const EXTRA_AI_NAMES: Array[String] = [
 	"Graf Schnabel",
@@ -21,6 +21,9 @@ var _track_curve: Curve3D
 var _track_length: float = 1.0
 var _racers: Array = []
 var _bubbles: Array = []
+var _obstacles: Array = []
+var _moving_hazards: Array = []
+var _snapshot_buf: PackedByteArray = PackedByteArray()
 var _player_racer = null
 var _projectiles_root: Node3D
 
@@ -46,8 +49,14 @@ func _ready() -> void:
 	_track_curve = built["curve"]
 	_track_length = built["length"]
 
+	if camera:
+		camera.far = 420.0 if OS.has_feature("web") else 620.0
+
 	_register_soap_bubbles()
+	_obstacles = get_tree().get_nodes_in_group("obstacles")
+	_moving_hazards = get_tree().get_nodes_in_group("moving_hazards")
 	_spawn_racers(track_data)
+	_snapshot_buf.resize(_racers.size() * RacerScript.NET_STATE_BYTES)
 	_snap_camera_to_player()
 
 	if NetworkManager.is_multiplayer:
@@ -254,6 +263,8 @@ func _spawn_racers(track_data) -> void:
 
 	for r in _racers:
 		r.all_racers = _racers
+		r.all_obstacles = _obstacles
+		r.all_bubbles = _bubbles
 
 
 func _process(delta: float) -> void:
@@ -306,7 +317,13 @@ func _process(delta: float) -> void:
 					_snapshot_accum = 0.0
 					_send_host_snapshot()
 		else:
+			_race_time += delta
 			_process_client_input(delta)
+
+	if not _moving_hazards.is_empty():
+		for hz in _moving_hazards:
+			if is_instance_valid(hz):
+				hz.set_synced_time(_race_time)
 
 	_update_camera(delta)
 	_update_hud()
@@ -345,11 +362,13 @@ func _process_client_input(delta: float) -> void:
 
 
 func _send_host_snapshot() -> void:
-	var states: Array = []
-	states.resize(_racers.size())
-	for i in range(_racers.size()):
-		states[i] = _racers[i].get_net_state()
-	_rpc_sync_snapshot.rpc(_race_time, _race_running, _countdown_timer, states)
+	var count := _racers.size()
+	var needed := count * RacerScript.NET_STATE_BYTES
+	if _snapshot_buf.size() != needed:
+		_snapshot_buf.resize(needed)
+	for i in range(count):
+		_racers[i].encode_net_state(_snapshot_buf, i * RacerScript.NET_STATE_BYTES)
+	_rpc_sync_snapshot.rpc(_race_time, _race_running, _countdown_timer, _snapshot_buf)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -359,16 +378,16 @@ func _rpc_start_race() -> void:
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")
-func _rpc_sync_snapshot(host_time: float, host_running: bool, host_countdown: float, states: Array) -> void:
+func _rpc_sync_snapshot(host_time: float, host_running: bool, host_countdown: float, states_buf: PackedByteArray) -> void:
 	_race_time = host_time
 	_countdown_timer = host_countdown
 	if _waiting_for_players:
 		_waiting_for_players = false
 	if host_running and not _race_running:
 		_start_race()
-	var count := mini(_racers.size(), states.size())
+	var count := mini(_racers.size(), states_buf.size() / RacerScript.NET_STATE_BYTES)
 	for i in range(count):
-		_racers[i].apply_net_state(states[i])
+		_racers[i].decode_net_state(states_buf, i * RacerScript.NET_STATE_BYTES)
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")

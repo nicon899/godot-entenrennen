@@ -16,6 +16,7 @@ var phase_offset: float = 0.0
 var _base_pos: Vector3 = Vector3.ZERO
 var _move_axis: Vector3 = Vector3.RIGHT
 var _time: float = 0.0
+var _use_synced_time: bool = false
 var _visual_root: Node3D
 var _collision: CollisionShape3D
 
@@ -45,8 +46,11 @@ func setup_motion(base_pos: Vector3, right_axis: Vector3, kind: String, span: fl
 
 func _ready() -> void:
 	add_to_group("obstacles")
+	add_to_group("moving_hazards")
 	collision_layer = 2
 	collision_mask = 1 | 8
+	if NetworkManager.is_multiplayer and not NetworkManager.is_host():
+		monitoring = false
 	_time = phase_offset
 
 	_visual_root = Node3D.new()
@@ -60,7 +64,13 @@ func _ready() -> void:
 		_:
 			_build_whirlpool()
 
-	body_entered.connect(_on_body_entered)
+	if monitoring:
+		body_entered.connect(_on_body_entered)
+
+
+func set_synced_time(race_t: float) -> void:
+	_use_synced_time = true
+	_time = phase_offset + race_t
 
 
 func _build_nessie() -> void:
@@ -249,7 +259,8 @@ func _build_whirlpool() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	_time += delta
+	if not _use_synced_time:
+		_time += delta
 
 	match hazard_kind:
 		"nessie":

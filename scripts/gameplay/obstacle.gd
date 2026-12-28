@@ -5,17 +5,76 @@ var obstacle_kind: String = "rock"
 var _bob_phase: float = 0.0
 var _visual_root: Node3D
 
+static var _shared: Dictionary = {}
+
 
 func _ready() -> void:
 	add_to_group("obstacles")
 	collision_layer = 2
 	collision_mask = 1 | 8
+	if NetworkManager.is_multiplayer and not NetworkManager.is_host():
+		monitoring = false
 	_bob_phase = randf() * TAU
 	_build_visual()
-	body_entered.connect(_on_body_entered)
+	if monitoring:
+		body_entered.connect(_on_body_entered)
+
+
+static func _ensure_shared() -> void:
+	if not _shared.is_empty():
+		return
+	var log_mat := StandardMaterial3D.new()
+	log_mat.albedo_color = Color(0.42, 0.26, 0.14)
+	log_mat.roughness = 0.85
+	var log_mesh := CylinderMesh.new()
+	log_mesh.top_radius = 0.55
+	log_mesh.bottom_radius = 0.62
+	log_mesh.height = 3.2
+	log_mesh.radial_segments = 10
+	log_mesh.rings = 1
+
+	var red_mat := StandardMaterial3D.new()
+	red_mat.albedo_color = Color(0.95, 0.20, 0.15)
+	red_mat.roughness = 0.35
+	var white_mat := StandardMaterial3D.new()
+	white_mat.albedo_color = Color(0.98, 0.98, 0.98)
+	white_mat.roughness = 0.35
+	var buoy_base := CylinderMesh.new()
+	buoy_base.top_radius = 0.85
+	buoy_base.bottom_radius = 1.05
+	buoy_base.height = 1.4
+	buoy_base.radial_segments = 12
+	buoy_base.rings = 1
+	var buoy_stripe := CylinderMesh.new()
+	buoy_stripe.top_radius = 0.92
+	buoy_stripe.bottom_radius = 0.96
+	buoy_stripe.height = 0.42
+	buoy_stripe.radial_segments = 12
+	buoy_stripe.rings = 1
+
+	var rock_mat := StandardMaterial3D.new()
+	rock_mat.albedo_color = Color(0.46, 0.49, 0.52)
+	rock_mat.roughness = 0.92
+	var rock_mesh := SphereMesh.new()
+	rock_mesh.radius = 1.35
+	rock_mesh.height = 2.1
+	rock_mesh.radial_segments = 12
+	rock_mesh.rings = 7
+
+	_shared = {
+		"log_mat": log_mat,
+		"log_mesh": log_mesh,
+		"red_mat": red_mat,
+		"white_mat": white_mat,
+		"buoy_base": buoy_base,
+		"buoy_stripe": buoy_stripe,
+		"rock_mat": rock_mat,
+		"rock_mesh": rock_mesh,
+	}
 
 
 func _build_visual() -> void:
+	_ensure_shared()
 	_visual_root = Node3D.new()
 	add_child(_visual_root)
 
@@ -25,61 +84,32 @@ func _build_visual() -> void:
 	match obstacle_kind:
 		"log":
 			shape.radius = 1.55
-			var mat := StandardMaterial3D.new()
-			mat.albedo_color = Color(0.42, 0.26, 0.14)
-			mat.roughness = 0.85
-			var cyl := CylinderMesh.new()
-			cyl.top_radius = 0.55
-			cyl.bottom_radius = 0.62
-			cyl.height = 3.2
 			var mi := MeshInstance3D.new()
-			mi.mesh = cyl
-			mi.material_override = mat
+			mi.mesh = _shared["log_mesh"]
+			mi.material_override = _shared["log_mat"]
 			mi.rotation_degrees = Vector3(0, 0, 90)
 			mi.position = Vector3(0, 0.32, 0)
 			_visual_root.add_child(mi)
 
 		"buoy":
 			shape.radius = 1.35
-			var red_mat := StandardMaterial3D.new()
-			red_mat.albedo_color = Color(0.95, 0.20, 0.15)
-			red_mat.roughness = 0.35
-			var white_mat := StandardMaterial3D.new()
-			white_mat.albedo_color = Color(0.98, 0.98, 0.98)
-			white_mat.roughness = 0.35
-
-			var base := CylinderMesh.new()
-			base.top_radius = 0.85
-			base.bottom_radius = 1.05
-			base.height = 1.4
 			var mi1 := MeshInstance3D.new()
-			mi1.mesh = base
-			mi1.material_override = red_mat
+			mi1.mesh = _shared["buoy_base"]
+			mi1.material_override = _shared["red_mat"]
 			mi1.position = Vector3(0, 0.65, 0)
 			_visual_root.add_child(mi1)
 
-			var stripe := CylinderMesh.new()
-			stripe.top_radius = 0.92
-			stripe.bottom_radius = 0.96
-			stripe.height = 0.42
 			var mi2 := MeshInstance3D.new()
-			mi2.mesh = stripe
-			mi2.material_override = white_mat
+			mi2.mesh = _shared["buoy_stripe"]
+			mi2.material_override = _shared["white_mat"]
 			mi2.position = Vector3(0, 0.72, 0)
 			_visual_root.add_child(mi2)
 
 		_:
-			# Rock
 			shape.radius = 1.55
-			var rock_mat := StandardMaterial3D.new()
-			rock_mat.albedo_color = Color(0.46, 0.49, 0.52)
-			rock_mat.roughness = 0.92
-			var rock := SphereMesh.new()
-			rock.radius = 1.35
-			rock.height = 2.1
 			var mi := MeshInstance3D.new()
-			mi.mesh = rock
-			mi.material_override = rock_mat
+			mi.mesh = _shared["rock_mesh"]
+			mi.material_override = _shared["rock_mat"]
 			mi.scale = Vector3(1.15, 0.85, 1.0)
 			mi.position = Vector3(0, 0.42, 0)
 			_visual_root.add_child(mi)

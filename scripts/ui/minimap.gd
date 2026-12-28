@@ -14,6 +14,22 @@ var _bounds_min: Vector2 = Vector2.ZERO
 var _scale_factor: float = 1.0
 var _draw_offset: Vector2 = Vector2.ZERO
 var _ready_to_draw: bool = false
+var _bg_style: StyleBoxFlat = null
+var _redraw_accum: float = 0.0
+
+
+func _ready() -> void:
+	_bg_style = StyleBoxFlat.new()
+	_bg_style.bg_color = Color(0.06, 0.14, 0.25, 0.54)
+	_bg_style.border_color = Color(0.45, 0.72, 0.92, 0.58)
+	_bg_style.border_width_left = 2
+	_bg_style.border_width_right = 2
+	_bg_style.border_width_top = 2
+	_bg_style.border_width_bottom = 2
+	_bg_style.corner_radius_top_left = 14
+	_bg_style.corner_radius_top_right = 14
+	_bg_style.corner_radius_bottom_left = 14
+	_bg_style.corner_radius_bottom_right = 14
 
 
 func setup(track_curve: Curve3D, track_length: float, racers: Array, player_racer) -> void:
@@ -69,25 +85,17 @@ func _world_to_map(xz: Vector2) -> Vector2:
 	return _draw_offset + (xz - _bounds_min) * _scale_factor
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if visible and _ready_to_draw:
-		queue_redraw()
+		_redraw_accum += delta
+		if _redraw_accum >= 0.05: # 20 Hz minimap refresh
+			_redraw_accum = 0.0
+			queue_redraw()
 
 
 func _draw() -> void:
-	# Soft semi-transparent dark maritime backdrop
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.06, 0.14, 0.25, 0.54)
-	bg.border_color = Color(0.45, 0.72, 0.92, 0.58)
-	bg.border_width_left = 2
-	bg.border_width_right = 2
-	bg.border_width_top = 2
-	bg.border_width_bottom = 2
-	bg.corner_radius_top_left = 14
-	bg.corner_radius_top_right = 14
-	bg.corner_radius_bottom_left = 14
-	bg.corner_radius_bottom_right = 14
-	draw_style_box(bg, Rect2(Vector2.ZERO, size))
+	if _bg_style != null:
+		draw_style_box(_bg_style, Rect2(Vector2.ZERO, size))
 
 	if not _ready_to_draw or _track_points.size() < 2:
 		return
