@@ -169,10 +169,14 @@ void fragment() {
 
 
 func _on_body_entered(body: Node3D) -> void:
+	if not NetworkManager.is_host():
+		return
 	if body.has_method("enter_surface_zone"):
 		body.enter_surface_zone(zone_kind)
 
 
 func _on_body_exited(body: Node3D) -> void:
+	if not NetworkManager.is_host():
+		return
 	if body.has_method("exit_surface_zone"):
 		body.exit_surface_zone(zone_kind)

@@ -98,6 +98,8 @@ func _process(delta: float) -> void:
 
 
 func _on_body_entered(body: Node3D) -> void:
+	if not NetworkManager.is_host():
+		return
 	if body.has_method("is_ignoring_obstacles") and body.is_ignoring_obstacles():
 		return
 	if body.has_method("trigger_stun"):

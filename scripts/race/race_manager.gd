@@ -2,6 +2,10 @@ extends Node3D
 
 const TrackBuilderScript = preload("res://scripts/race/track_builder.gd")
 const RacerScript = preload("res://scripts/gameplay/racer.gd")
+const ProjectileScript = preload("res://scripts/gameplay/projectile.gd")
+
+const SNAPSHOT_INTERVAL: float = 0.05 # 20 Hz state sync
+const INPUT_SEND_INTERVAL: float = 0.05 # 20 Hz client input sync
 
 const EXTRA_AI_NAMES: Array[String] = [
 	"Graf Schnabel",
@@ -16,6 +20,7 @@ const EXTRA_AI_NAMES: Array[String] = [
 var _track_curve: Curve3D
 var _track_length: float = 1.0
 var _racers: Array = []
+var _bubbles: Array = []
 var _player_racer = null
 var _projectiles_root: Node3D
 
@@ -23,6 +28,9 @@ var _countdown_timer: float = 3.5
 var _race_running: bool = false
 var _race_time: float = 0.0
 var _paused: bool = false
+var _snapshot_accum: float = 0.0
+var _input_accum: float = 0.0
+var _local_finish_shown: bool = false
 
 
 func _ready() -> void:
@@ -35,8 +43,14 @@ func _ready() -> void:
 	_track_curve = built["curve"]
 	_track_length = built["length"]
 
+	_register_soap_bubbles()
 	_spawn_racers(track_data)
 	_snap_camera_to_player()
+
+	if NetworkManager.is_multiplayer:
+		NetworkManager.host_disconnected.connect(_on_host_disconnected)
+		NetworkManager.player_left_mid_race.connect(_on_player_left_mid_race)
+		NetworkManager.race_starting.connect(_on_rematch_starting)
 
 	if hud:
 		hud.set_track_name(track_data.display_name)
@@ -44,22 +58,42 @@ func _ready() -> void:
 		hud.menu_requested.connect(_on_menu_requested)
 		hud.resume_requested.connect(_on_resume_requested)
 		hud.pause_requested.connect(_toggle_pause)
-		hud.touch_turbo.connect(func():
-			if _player_racer and _race_running and not _player_racer.finished:
-				_player_racer.activate_nitro()
-		)
-		hud.touch_simple_shot.connect(func():
-			if _player_racer and _race_running and not _player_racer.finished:
-				_player_racer.fire_simple_shot()
-		)
-		hud.touch_homing_shot.connect(func():
-			if _player_racer and _race_running and not _player_racer.finished:
-				_player_racer.fire_homing_shot()
-		)
-		hud.touch_special.connect(func():
-			if _player_racer and _race_running and not _player_racer.finished:
-				_player_racer.activate_special()
-		)
+		hud.touch_turbo.connect(func(): _trigger_local_action("nitro"))
+		hud.touch_simple_shot.connect(func(): _trigger_local_action("shoot_simple"))
+		hud.touch_homing_shot.connect(func(): _trigger_local_action("shoot_homing"))
+		hud.touch_special.connect(func(): _trigger_local_action("special"))
+
+
+func _register_soap_bubbles() -> void:
+	_bubbles = get_tree().get_nodes_in_group("soap_bubbles")
+	for i in range(_bubbles.size()):
+		var b = _bubbles[i]
+		b.bubble_index = i
+		if NetworkManager.is_multiplayer and NetworkManager.is_host():
+			b.collected.connect(_on_bubble_collected)
+
+
+func _trigger_local_action(action_name: String) -> void:
+	if _player_racer == null or not _race_running or _player_racer.finished:
+		return
+	if NetworkManager.is_multiplayer and not NetworkManager.is_host():
+		_rpc_trigger_action.rpc_id(1, action_name)
+		return
+	_execute_racer_action(_player_racer, action_name)
+
+
+func _execute_racer_action(racer, action_name: String) -> void:
+	if racer == null or racer.finished or not _race_running:
+		return
+	match action_name:
+		"nitro":
+			racer.activate_nitro()
+		"shoot_simple":
+			racer.fire_simple_shot()
+		"shoot_homing":
+			racer.fire_homing_shot()
+		"special":
+			racer.activate_special()
 
 
 func _spawn_racers(track_data) -> void:
@@ -67,35 +101,109 @@ func _spawn_racers(track_data) -> void:
 	racers_root.name = "Racers"
 	add_child(racers_root)
 
-	var player_duck = GameData.get_selected_duck()
-	var player_boat = GameData.get_selected_boat()
 	var ai_cfg := GameData.get_selected_ai_config()
+	var roster: Array[Dictionary] = []
 
-	# Build 12-racer roster: Player + 11 AI ducks
-	var roster: Array[Dictionary] = [
-		{"is_player": true, "duck": player_duck, "boat": player_boat, "name": player_duck.display_name}
-	]
+	if NetworkManager.is_multiplayer:
+		var peer_ids: Array = NetworkManager.players.keys()
+		peer_ids.sort()
+		var my_id := multiplayer.get_unique_id()
+		var used_duck_ids: Dictionary = {}
 
-	var other_ducks: Array = []
-	for d in GameData.ducks:
-		if d.id != player_duck.id:
-			other_ducks.append(d)
+		for pid in peer_ids:
+			var info: Dictionary = NetworkManager.players[pid]
+			var d_idx := clampi(int(info.get("duck_index", 0)), 0, GameData.ducks.size() - 1)
+			var b_idx := clampi(int(info.get("boat_index", 0)), 0, GameData.boats.size() - 1)
+			var duck = GameData.ducks[d_idx]
+			var boat = GameData.boats[b_idx]
+			var p_name := String(info.get("name", duck.display_name))
+			used_duck_ids[duck.id] = true
+			roster.append({
+				"is_player": (int(pid) == my_id),
+				"peer_id": int(pid),
+				"duck": duck,
+				"boat": boat,
+				"name": p_name,
+				"show_nametag": (int(pid) != my_id),
+			})
 
-	var ai_count := GameData.TOTAL_RACERS - 1
-	for i in range(ai_count):
-		var ai_duck = other_ducks[i % other_ducks.size()]
-		var ai_boat = GameData.boats[(GameData.selected_boat_index + i + 1) % GameData.boats.size()]
-		var ai_name: String = ai_duck.display_name
-		if i >= other_ducks.size():
-			ai_name = EXTRA_AI_NAMES[(i - other_ducks.size()) % EXTRA_AI_NAMES.size()]
-		roster.append({"is_player": false, "duck": ai_duck, "boat": ai_boat, "name": ai_name})
+		var ai_needed := NetworkManager.get_effective_ai_count()
+		if ai_needed > 0:
+			var other_ducks: Array = []
+			for d in GameData.ducks:
+				if not used_duck_ids.has(d.id):
+					other_ducks.append(d)
+			if other_ducks.is_empty():
+				other_ducks = GameData.ducks.duplicate()
 
-	# Place 12 boats in a 3-wide x 4-row starting grid behind start line
+			for i in range(ai_needed):
+				var ai_duck = other_ducks[i % other_ducks.size()]
+				var ai_boat = GameData.boats[(i + 1) % GameData.boats.size()]
+				var ai_name: String = ai_duck.display_name
+				if i >= other_ducks.size():
+					ai_name = EXTRA_AI_NAMES[(i - other_ducks.size()) % EXTRA_AI_NAMES.size()]
+				roster.append({
+					"is_player": false,
+					"peer_id": 0,
+					"duck": ai_duck,
+					"boat": ai_boat,
+					"name": ai_name,
+					"show_nametag": false,
+				})
+	else:
+		var player_duck = GameData.get_selected_duck()
+		var player_boat = GameData.get_selected_boat()
+		roster.append({
+			"is_player": true,
+			"peer_id": 1,
+			"duck": player_duck,
+			"boat": player_boat,
+			"name": player_duck.display_name,
+			"show_nametag": false,
+		})
+
+		var other_ducks: Array = []
+		for d in GameData.ducks:
+			if d.id != player_duck.id:
+				other_ducks.append(d)
+
+		var ai_count := GameData.TOTAL_RACERS - 1
+		for i in range(ai_count):
+			var ai_duck = other_ducks[i % other_ducks.size()]
+			var ai_boat = GameData.boats[(GameData.selected_boat_index + i + 1) % GameData.boats.size()]
+			var ai_name: String = ai_duck.display_name
+			if i >= other_ducks.size():
+				ai_name = EXTRA_AI_NAMES[(i - other_ducks.size()) % EXTRA_AI_NAMES.size()]
+			roster.append({
+				"is_player": false,
+				"peer_id": 0,
+				"duck": ai_duck,
+				"boat": ai_boat,
+				"name": ai_name,
+				"show_nametag": false,
+			})
+
+	var is_client := NetworkManager.is_multiplayer and not NetworkManager.is_host()
+
+	# Place boats in a 3-wide starting grid behind start line
 	var col_xs: Array[float] = [-4.6, 0.0, 4.6]
 	for idx in range(roster.size()):
 		var entry := roster[idx]
 		var racer := RacerScript.new()
-		racer.setup(entry["is_player"], entry["duck"], entry["boat"], track_data, _track_curve, _projectiles_root, ai_cfg, entry["name"])
+		racer.setup(
+			entry["is_player"],
+			entry["duck"],
+			entry["boat"],
+			track_data,
+			_track_curve,
+			_projectiles_root,
+			ai_cfg,
+			entry["name"],
+			entry["peer_id"],
+			idx,
+			is_client,
+			entry["show_nametag"]
+		)
 		racers_root.add_child(racer)
 
 		var row := idx / 3
@@ -117,6 +225,7 @@ func _spawn_racers(track_data) -> void:
 		racer.finished_race.connect(_on_racer_finished)
 		racer.status_event.connect(_on_racer_status_event)
 		racer.special_triggered.connect(_on_racer_special_triggered)
+		racer.projectile_spawned.connect(_on_racer_projectile_spawned)
 
 		_racers.append(racer)
 		if entry["is_player"]:
@@ -130,7 +239,7 @@ func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("pause_race"):
 		_toggle_pause()
 
-	if _paused:
+	if _paused and not NetworkManager.is_multiplayer:
 		return
 
 	if not _race_running:
@@ -144,14 +253,159 @@ func _process(delta: float) -> void:
 				hud.show_countdown("1")
 			else:
 				hud.show_countdown("LOS!")
-		if _countdown_timer <= 0.0:
-			_start_race()
+		if _countdown_timer <= 0.0 and NetworkManager.is_host():
+			if NetworkManager.is_multiplayer:
+				_rpc_start_race.rpc()
+			else:
+				_start_race()
 	else:
-		_race_time += delta
-		_update_placements()
+		if NetworkManager.is_host():
+			_race_time += delta
+			_update_placements()
+			if NetworkManager.is_multiplayer:
+				_snapshot_accum += delta
+				if _snapshot_accum >= SNAPSHOT_INTERVAL:
+					_snapshot_accum = 0.0
+					_send_host_snapshot()
+		else:
+			_process_client_input(delta)
 
 	_update_camera(delta)
 	_update_hud()
+
+
+func _process_client_input(delta: float) -> void:
+	if _player_racer == null or _player_racer.finished or _paused:
+		return
+
+	if Input.is_action_just_pressed("special"):
+		_rpc_trigger_action.rpc_id(1, "special")
+	if Input.is_action_just_pressed("nitro"):
+		_rpc_trigger_action.rpc_id(1, "nitro")
+	if Input.is_action_just_pressed("shoot_homing"):
+		_rpc_trigger_action.rpc_id(1, "shoot_homing")
+	if Input.is_action_just_pressed("shoot_simple"):
+		_rpc_trigger_action.rpc_id(1, "shoot_simple")
+
+	_input_accum += delta
+	if _input_accum >= INPUT_SEND_INTERVAL:
+		_input_accum = 0.0
+		var throttle := Input.get_axis("brake", "accelerate")
+		var steer := Input.get_axis("steer_right", "steer_left")
+		if _player_racer.touch_active:
+			if absf(_player_racer.touch_steer) > 0.02:
+				steer = clampf(_player_racer.touch_steer, -1.0, 1.0)
+			if _player_racer.touch_brake:
+				throttle = -1.0
+			elif _player_racer.touch_auto_gas and absf(throttle) < 0.05:
+				throttle = 1.0
+		_rpc_submit_input.rpc_id(1, throttle, steer)
+
+
+func _send_host_snapshot() -> void:
+	var states: Array = []
+	states.resize(_racers.size())
+	for i in range(_racers.size()):
+		states[i] = _racers[i].get_net_state()
+	_rpc_sync_snapshot.rpc(_race_time, states)
+
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_start_race() -> void:
+	_start_race()
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _rpc_sync_snapshot(host_time: float, states: Array) -> void:
+	_race_time = host_time
+	var count := mini(_racers.size(), states.size())
+	for i in range(count):
+		_racers[i].apply_net_state(states[i])
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _rpc_submit_input(throttle: float, steer: float) -> void:
+	if not NetworkManager.is_host():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	for r in _racers:
+		if r.peer_id == sender:
+			r.remote_throttle = clampf(throttle, -1.0, 1.0)
+			r.remote_steer = clampf(steer, -1.0, 1.0)
+			return
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_trigger_action(action_name: String) -> void:
+	if not NetworkManager.is_host():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	for r in _racers:
+		if r.peer_id == sender:
+			_execute_racer_action(r, action_name)
+			return
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_spawn_projectile(shooter_idx: int, spawn_pos: Vector3, dir: Vector3, is_homing: bool, locked_idx: int) -> void:
+	if _projectiles_root == null:
+		return
+	var proj := ProjectileScript.new()
+	proj.is_visual_only = true
+	if shooter_idx >= 0 and shooter_idx < _racers.size():
+		proj.shooter = _racers[shooter_idx]
+	proj.is_homing = is_homing
+	proj.direction = dir
+	proj.racers_ref = _racers
+	if locked_idx >= 0 and locked_idx < _racers.size():
+		proj.set_locked_target(_racers[locked_idx])
+	_projectiles_root.add_child(proj)
+	proj.global_position = spawn_pos
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_bubble_collected(bubble_idx: int) -> void:
+	if bubble_idx >= 0 and bubble_idx < _bubbles.size():
+		_bubbles[bubble_idx].force_collect_visual()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_show_banner(text: String, color: Color) -> void:
+	if hud:
+		hud.show_event_banner(text, color)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_snap_camera() -> void:
+	_snap_camera_to_player()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_show_finish(place: int, f_time: float) -> void:
+	if _local_finish_shown or hud == null:
+		return
+	_local_finish_shown = true
+	hud.show_finish_screen(place, f_time, _racers, false)
+
+
+func _on_bubble_collected(bubble_idx: int) -> void:
+	if NetworkManager.is_multiplayer and NetworkManager.is_host():
+		_rpc_bubble_collected.rpc(bubble_idx)
+
+
+func _on_racer_projectile_spawned(shooter: Racer, spawn_pos: Vector3, dir: Vector3, is_homing: bool, locked_target: Racer) -> void:
+	if not NetworkManager.is_multiplayer or not NetworkManager.is_host():
+		return
+	var locked_idx: int = locked_target.racer_index if locked_target != null else -1
+	_rpc_spawn_projectile.rpc(shooter.racer_index, spawn_pos, dir, is_homing, locked_idx)
+
+
+func _send_banner_to_racer(racer, text: String, color: Color) -> void:
+	if racer == _player_racer:
+		if hud:
+			hud.show_event_banner(text, color)
+	elif NetworkManager.is_multiplayer and NetworkManager.is_host() and racer.peer_id > 1:
+		_rpc_show_banner.rpc_id(racer.peer_id, text, color)
 
 
 func _start_race() -> void:
@@ -231,16 +485,14 @@ func _on_racer_special_triggered(caster, special_id: String) -> void:
 			for r in _racers:
 				if r != caster and not r.finished:
 					r.apply_mini_curse(10.0)
-			if caster == _player_racer and hud:
-				hud.show_event_banner("Mini-Quak!", Color(1.0, 0.85, 0.2))
+			_send_banner_to_racer(caster, "Mini-Quak!", Color(1.0, 0.85, 0.2))
 		"shockwave":
 			for r in _racers:
 				if r == caster or r.finished:
 					continue
 				if caster.global_position.distance_to(r.global_position) <= 28.0:
 					r.trigger_stun("Plattsch!", "shockwave")
-			if caster == _player_racer and hud:
-				hud.show_event_banner("Quak-Welle!", Color(1.0, 0.78, 0.18))
+			_send_banner_to_racer(caster, "Quak-Welle!", Color(1.0, 0.78, 0.18))
 		"bubble_barrage":
 			_execute_bubble_barrage(caster)
 
@@ -263,15 +515,13 @@ func _execute_bubble_barrage(caster) -> void:
 	for t in targets:
 		caster.fire_targeted_homing_shot(t)
 
-	if caster == _player_racer and hud:
-		hud.show_event_banner("Seifen-Salve!", Color(1.0, 0.45, 0.82))
+	_send_banner_to_racer(caster, "Seifen-Salve!", Color(1.0, 0.45, 0.82))
 
 
 func _execute_place_swap(caster) -> void:
 	if caster.placement <= 1:
 		caster.nitro_timer = maxf(caster.nitro_timer, 5.0)
-		if caster == _player_racer and hud:
-			hud.show_event_banner("Spitzen-Turbo!", Color(1.0, 0.88, 0.2))
+		_send_banner_to_racer(caster, "Spitzen-Turbo!", Color(1.0, 0.88, 0.2))
 		return
 
 	# Check if ANY duck is already in the final lap (or finished)
@@ -319,61 +569,103 @@ func _execute_place_swap(caster) -> void:
 
 	_update_placements()
 
-	if hud:
-		if caster == _player_racer:
-			hud.show_event_banner("Platz-Tausch!", Color(1.0, 0.86, 0.18))
-			_snap_camera_to_player()
-		elif target == _player_racer:
-			hud.show_event_banner("Getauscht!", Color(1.0, 0.40, 0.40))
-			_snap_camera_to_player()
+	_send_banner_to_racer(caster, "Platz-Tausch!", Color(1.0, 0.86, 0.18))
+	_send_banner_to_racer(target, "Getauscht!", Color(1.0, 0.40, 0.40))
+	if caster == _player_racer or target == _player_racer:
+		_snap_camera_to_player()
+	if NetworkManager.is_multiplayer and NetworkManager.is_host():
+		if caster.peer_id > 1:
+			_rpc_snap_camera.rpc_id(caster.peer_id)
+		if target.peer_id > 1:
+			_rpc_snap_camera.rpc_id(target.peer_id)
 
 
 func _on_racer_lap_changed(racer, new_lap: int) -> void:
-	if racer == _player_racer and hud:
-		if new_lap == GameData.TOTAL_LAPS:
-			hud.show_event_banner("Letzte Runde!", Color(1.0, 0.84, 0.16))
-		else:
-			hud.show_event_banner("Runde %d" % new_lap, Color(0.45, 0.92, 1.0))
+	if new_lap == GameData.TOTAL_LAPS:
+		_send_banner_to_racer(racer, "Letzte Runde!", Color(1.0, 0.84, 0.16))
+	else:
+		_send_banner_to_racer(racer, "Runde %d" % new_lap, Color(0.45, 0.92, 1.0))
 
 
 func _on_racer_finished(racer) -> void:
 	racer.finish_time = _race_time
-	if racer == _player_racer and hud:
-		_update_placements()
-		hud.show_finish_screen(_player_racer.placement, _race_time, _racers)
+	_update_placements()
+	if racer == _player_racer and hud and not _local_finish_shown:
+		_local_finish_shown = true
+		hud.show_finish_screen(_player_racer.placement, _race_time, _racers, NetworkManager.is_host())
+	elif NetworkManager.is_multiplayer and NetworkManager.is_host() and racer.peer_id > 1:
+		_rpc_show_finish.rpc_id(racer.peer_id, racer.placement, _race_time)
 
 
 func _on_racer_status_event(racer, message: String) -> void:
-	if racer == _player_racer and hud:
-		var col := Color(1.0, 0.88, 0.2)
-		if message in ["Autsch!", "Plattsch!", "Mini-Quak!", "Getauscht!"]:
-			col = Color(1.0, 0.36, 0.36)
-		elif message in ["Turbo!", "Juhu!"]:
-			col = Color(0.28, 0.94, 1.0)
-		hud.show_event_banner(message, col)
+	var col := Color(1.0, 0.88, 0.2)
+	if message in ["Autsch!", "Plattsch!", "Mini-Quak!", "Getauscht!"]:
+		col = Color(1.0, 0.36, 0.36)
+	elif message in ["Turbo!", "Juhu!"]:
+		col = Color(0.28, 0.94, 1.0)
+	_send_banner_to_racer(racer, message, col)
 
 
 func _toggle_pause() -> void:
 	if _player_racer != null and _player_racer.finished:
 		return
 	_paused = not _paused
-	get_tree().paused = _paused
+	if not NetworkManager.is_multiplayer:
+		get_tree().paused = _paused
 	if hud:
-		hud.set_paused(_paused)
+		hud.set_paused(_paused, NetworkManager.is_host())
 
 
 func _on_resume_requested() -> void:
 	_paused = false
 	get_tree().paused = false
 	if hud:
-		hud.set_paused(false)
+		hud.set_paused(false, NetworkManager.is_host())
 
 
 func _on_restart_requested() -> void:
 	get_tree().paused = false
-	get_tree().reload_current_scene()
+	if NetworkManager.is_multiplayer:
+		if NetworkManager.is_host():
+			NetworkManager.start_multiplayer_race()
+	else:
+		get_tree().reload_current_scene()
 
 
 func _on_menu_requested() -> void:
 	get_tree().paused = false
+	if NetworkManager.is_multiplayer:
+		NetworkManager.leave_room()
 	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
+
+
+func _on_host_disconnected() -> void:
+	get_tree().paused = false
+	if hud:
+		hud.show_event_banner("Verbindung zum Host verloren!", Color(1.0, 0.36, 0.36))
+	await get_tree().create_timer(1.8).timeout
+	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
+
+
+func _on_player_left_mid_race(left_peer_id: int, p_name: String) -> void:
+	for r in _racers:
+		if r.peer_id == left_peer_id:
+			r.peer_id = 0
+			r.is_human = false
+			break
+	if hud:
+		hud.show_event_banner("%s hat verlassen (KI übernimmt)" % p_name, Color(1.0, 0.78, 0.32))
+
+
+func _on_rematch_starting(_config: Dictionary) -> void:
+	get_tree().paused = false
+	get_tree().reload_current_scene()
+
+
+func _exit_tree() -> void:
+	if NetworkManager.host_disconnected.is_connected(_on_host_disconnected):
+		NetworkManager.host_disconnected.disconnect(_on_host_disconnected)
+	if NetworkManager.player_left_mid_race.is_connected(_on_player_left_mid_race):
+		NetworkManager.player_left_mid_race.disconnect(_on_player_left_mid_race)
+	if NetworkManager.race_starting.is_connected(_on_rematch_starting):
+		NetworkManager.race_starting.disconnect(_on_rematch_starting)

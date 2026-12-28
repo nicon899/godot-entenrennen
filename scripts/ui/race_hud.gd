@@ -42,10 +42,12 @@ var _event_timer: float = 0.0
 var _pulse_time: float = 0.0
 
 var _pause_panel: PanelContainer
+var _pause_restart_btn: Button
 var _touch_toggle_btn: Button
 var _finish_panel: PanelContainer
 var _finish_title: Label
 var _finish_list: Label
+var _finish_again_btn: Button
 
 
 func _ready() -> void:
@@ -227,7 +229,8 @@ func _build_ui() -> void:
 	p_vbox.add_child(_make_menu_button("Weiter", COL_GOLD, COL_GOLD_DARK, COL_NAVY, func(): emit_signal("resume_requested")))
 	_touch_toggle_btn = _make_menu_button(_get_touch_btn_text(), Color(0.89, 0.87, 0.82), COL_CARD_BORDER, COL_NAVY, _on_toggle_touch_mode)
 	p_vbox.add_child(_touch_toggle_btn)
-	p_vbox.add_child(_make_menu_button("Neu starten", COL_OCEAN, COL_OCEAN_DARK, Color.WHITE, func(): emit_signal("restart_requested")))
+	_pause_restart_btn = _make_menu_button("Neu starten", COL_OCEAN, COL_OCEAN_DARK, Color.WHITE, func(): emit_signal("restart_requested"))
+	p_vbox.add_child(_pause_restart_btn)
 	p_vbox.add_child(_make_menu_button("Hauptmenü", Color(0.89, 0.87, 0.82), COL_CARD_BORDER, COL_NAVY, func(): emit_signal("menu_requested")))
 
 	# --- Finish Podium Card ---
@@ -269,9 +272,9 @@ func _build_ui() -> void:
 	f_btns.add_theme_constant_override("separation", 12)
 	f_vbox.add_child(f_btns)
 
-	var b_again := _make_menu_button("Nochmal!", COL_GOLD, COL_GOLD_DARK, COL_NAVY, func(): emit_signal("restart_requested"))
-	b_again.custom_minimum_size = Vector2(180, 44)
-	f_btns.add_child(b_again)
+	_finish_again_btn = _make_menu_button("Nochmal!", COL_GOLD, COL_GOLD_DARK, COL_NAVY, func(): emit_signal("restart_requested"))
+	_finish_again_btn.custom_minimum_size = Vector2(180, 44)
+	f_btns.add_child(_finish_again_btn)
 
 	var b_menu := _make_menu_button("Hauptmenü", COL_OCEAN, COL_OCEAN_DARK, Color.WHITE, func(): emit_signal("menu_requested"))
 	b_menu.custom_minimum_size = Vector2(180, 44)
@@ -299,8 +302,10 @@ func show_event_banner(text: String, color: Color = Color.WHITE) -> void:
 	_event_timer = 1.65
 
 
-func set_paused(is_paused: bool) -> void:
+func set_paused(is_paused: bool, can_restart: bool = true) -> void:
 	_pause_panel.visible = is_paused
+	if _pause_restart_btn:
+		_pause_restart_btn.visible = can_restart
 	if is_paused and _touch_toggle_btn:
 		_touch_toggle_btn.text = _get_touch_btn_text()
 
@@ -370,7 +375,7 @@ func update_state(player, total_racers: int, race_time: float) -> void:
 		_active_badge.text = ""
 
 
-func show_finish_screen(player_place: int, player_time: float, racers: Array) -> void:
+func show_finish_screen(player_place: int, player_time: float, racers: Array, can_restart: bool = true) -> void:
 	_finish_title.text = "%d. Platz!  (%s)" % [player_place, _format_time(player_time)]
 
 	var sorted := racers.duplicate()
@@ -378,10 +383,12 @@ func show_finish_screen(player_place: int, player_time: float, racers: Array) ->
 
 	var lines: Array[String] = []
 	for r in sorted:
-		var tag := "  (Du)" if r.is_player else ""
+		var tag := "  (Du)" if r.is_player else ("  (Online)" if (NetworkManager.is_multiplayer and r.is_human) else "")
 		var time_str := _format_time(r.finish_time) if r.finished else "unterwegs"
 		lines.append("%2d.  %s%s   ·   %s" % [r.placement, r.racer_name, tag, time_str])
 	_finish_list.text = "\n".join(lines)
+	if _finish_again_btn:
+		_finish_again_btn.visible = can_restart
 	_finish_panel.visible = true
 
 

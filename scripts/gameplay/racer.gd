@@ -5,6 +5,7 @@ signal lap_changed(racer: Racer, new_lap: int)
 signal finished_race(racer: Racer)
 signal status_event(racer: Racer, message: String)
 signal special_triggered(racer: Racer, special_id: String)
+signal projectile_spawned(shooter: Racer, spawn_pos: Vector3, direction: Vector3, is_homing: bool, locked_target: Racer)
 
 const VisualBuilder = preload("res://scripts/visuals/racer_visual_builder.gd")
 const ProjectileScript = preload("res://scripts/gameplay/projectile.gd")
@@ -17,7 +18,21 @@ const GRAVITY: float = 30.0
 const FAST_SURFACE_MULT: float = 1.38
 const SLOW_SURFACE_MULT: float = 0.65
 
-var is_player: bool = false
+var is_player: bool = false # True only for the locally controlled player (camera + HUD)
+var is_human: bool = false # True for any human player (local or remote)
+var peer_id: int = 0 # 0 = AI, 1 = host, >1 = remote client
+var racer_index: int = 0
+var is_network_puppet: bool = false # True on clients (host is authoritative for physics & collisions)
+var show_nametag: bool = false
+
+var remote_throttle: float = 0.0
+var remote_steer: float = 0.0
+var _net_target_pos: Vector3 = Vector3.ZERO
+var _net_target_rot_y: float = 0.0
+var _net_has_snapshot: bool = false
+var _net_steer: float = 0.0
+var _bump_cooldown: float = 0.0
+
 var racer_name: String = "Ente"
 var duck_data = null
 var boat_data = null
@@ -103,8 +118,13 @@ var _ai_split_side: float = 1.0
 var _ai_skill: float = 0.92
 
 
-func setup(p_is_player: bool, p_duck, p_boat, p_track_data, p_curve: Curve3D, p_proj_parent: Node3D, p_ai_config: Dictionary, p_custom_name: String = "") -> void:
+func setup(p_is_player: bool, p_duck, p_boat, p_track_data, p_curve: Curve3D, p_proj_parent: Node3D, p_ai_config: Dictionary, p_custom_name: String = "", p_peer_id: int = 0, p_racer_index: int = 0, p_is_puppet: bool = false, p_show_nametag: bool = false) -> void:
 	is_player = p_is_player
+	peer_id = p_peer_id
+	is_human = p_is_player or (p_peer_id > 0)
+	racer_index = p_racer_index
+	is_network_puppet = p_is_puppet
+	show_nametag = p_show_nametag
 	duck_data = p_duck
 	boat_data = p_boat
 	track_data = p_track_data
@@ -154,11 +174,31 @@ func _ready() -> void:
 		_dizzy_stars = parts["dizzy_stars"]
 		add_child(_visual_root)
 
+	if show_nametag:
+		var tag := Label3D.new()
+		tag.text = racer_name
+		tag.position = Vector3(0, 2.75, 0)
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.no_depth_test = false
+		tag.font_size = 42
+		tag.outline_size = 10
+		tag.modulate = Color(1.0, 0.94, 0.45)
+		tag.outline_modulate = Color(0.08, 0.17, 0.30)
+		tag.pixel_size = 0.0085
+		add_child(tag)
+
 	_bob_time = randf() * TAU
 
 
 func _physics_process(delta: float) -> void:
 	_bob_time += delta
+	if _bump_cooldown > 0.0:
+		_bump_cooldown = maxf(0.0, _bump_cooldown - delta)
+
+	if is_network_puppet:
+		_update_puppet(delta)
+		return
+
 	_update_timers(delta)
 
 	if not race_started:
@@ -187,6 +227,9 @@ func _physics_process(delta: float) -> void:
 			elif touch_auto_gas and absf(throttle) < 0.05:
 				throttle = 1.0
 		_handle_player_abilities()
+	elif is_human and not finished:
+		throttle = clampf(remote_throttle, -1.0, 1.0)
+		steer = clampf(remote_steer, -1.0, 1.0)
 	else:
 		var ai_ctrl := _compute_ai_controls(delta)
 		throttle = ai_ctrl.x
@@ -284,7 +327,7 @@ func _apply_boat_physics(delta: float, throttle: float, steer: float) -> void:
 	var base_accel: float = boat_data.acceleration
 	var base_handling: float = boat_data.handling
 
-	if not is_player:
+	if not is_human:
 		base_max *= _ai_skill
 
 	# Speed multipliers from abilities, mini curse, and water surface
@@ -332,7 +375,130 @@ func _apply_boat_physics(delta: float, throttle: float, steer: float) -> void:
 	velocity = forward * current_speed
 	velocity.y = 0.0
 	move_and_slide()
+	_handle_boat_bump_collisions()
 	global_position.y = height_y
+
+
+func _handle_boat_bump_collisions() -> void:
+	if _bump_cooldown > 0.0:
+		return
+	for i in range(get_slide_collision_count()):
+		var col := get_slide_collision(i)
+		var other := col.get_collider()
+		if other is Racer and other != self:
+			var push: Vector3 = global_position - other.global_position
+			push.y = 0.0
+			if push.length_squared() < 0.001:
+				push = Vector3(1, 0, 0)
+			else:
+				push = push.normalized()
+			global_position += push * 0.32
+			other.global_position -= push * 0.32
+			_squash_amount = maxf(_squash_amount, 0.16)
+			_quack_timer = maxf(_quack_timer, 0.20)
+			other._squash_amount = maxf(other._squash_amount, 0.16)
+			other._quack_timer = maxf(other._quack_timer, 0.20)
+			_bump_cooldown = 0.18
+			other._bump_cooldown = 0.18
+			break
+
+
+func get_net_state() -> Array:
+	var flags: int = 0
+	if nitro_timer > 0.0: flags |= 1
+	if double_speed_timer > 0.0: flags |= 2
+	if unstoppable_timer > 0.0: flags |= 4
+	if magnet_timer > 0.0: flags |= 8
+	if shield_timer > 0.0: flags |= 16
+	if mini_timer > 0.0: flags |= 32
+	if stun_timer > 0.0: flags |= 64
+	if invuln_timer > 0.0: flags |= 128
+	if _fast_zone_count > 0: flags |= 256
+	if _slow_zone_count > 0: flags |= 512
+	if finished: flags |= 1024
+	return [
+		global_position.x,
+		global_position.z,
+		rotation.y,
+		current_speed,
+		height_y,
+		vertical_vel,
+		energy,
+		current_lap,
+		placement,
+		_steer_visual,
+		flags,
+		finish_time,
+	]
+
+
+func apply_net_state(s: Array) -> void:
+	if s.size() < 12:
+		return
+	var tx := float(s[0])
+	var tz := float(s[1])
+	var ty := float(s[4])
+	var new_pos := Vector3(tx, ty, tz)
+	var new_rot_y := float(s[2])
+
+	if not _net_has_snapshot or global_position.distance_to(new_pos) > 14.0:
+		global_position = new_pos
+		rotation.y = new_rot_y
+	_net_target_pos = new_pos
+	_net_target_rot_y = new_rot_y
+	_net_has_snapshot = true
+
+	current_speed = float(s[3])
+	height_y = ty
+	vertical_vel = float(s[5])
+	energy = float(s[6])
+	current_lap = int(s[7])
+	placement = int(s[8])
+	_net_steer = float(s[9])
+
+	var flags := int(s[10])
+	nitro_timer = 0.25 if (flags & 1) != 0 else 0.0
+	double_speed_timer = 0.25 if (flags & 2) != 0 else 0.0
+	unstoppable_timer = 0.25 if (flags & 4) != 0 else 0.0
+	magnet_timer = 0.25 if (flags & 8) != 0 else 0.0
+	shield_timer = 0.25 if (flags & 16) != 0 else 0.0
+	mini_timer = 0.25 if (flags & 32) != 0 else 0.0
+	var was_stunned := stun_timer > 0.0
+	stun_timer = 0.25 if (flags & 64) != 0 else 0.0
+	if was_stunned and stun_timer == 0.0:
+		if _visual_root:
+			_visual_root.position = Vector3.ZERO
+			_visual_root.rotation = Vector3.ZERO
+		if _duck_root:
+			_duck_root.rotation = Vector3.ZERO
+	invuln_timer = 0.25 if (flags & 128) != 0 else 0.0
+	_fast_zone_count = 1 if (flags & 256) != 0 else 0
+	_slow_zone_count = 1 if (flags & 512) != 0 else 0
+	finished = (flags & 1024) != 0
+	finish_time = float(s[11])
+
+
+func _update_puppet(delta: float) -> void:
+	_blink_timer -= delta
+	if _blink_timer <= -0.12:
+		_blink_timer = randf_range(2.2, 4.6)
+	_squash_amount = lerpf(_squash_amount, 0.0, minf(1.0, delta * 9.0))
+	if _quack_timer > 0.0:
+		_quack_timer = maxf(0.0, _quack_timer - delta)
+	if _happy_hop_timer > 0.0:
+		_happy_hop_timer = maxf(0.0, _happy_hop_timer - delta)
+	if _shoot_recoil > 0.0:
+		_shoot_recoil = maxf(0.0, _shoot_recoil - delta * 4.5)
+
+	if _net_has_snapshot:
+		var lerp_w := minf(1.0, delta * 18.0)
+		global_position = global_position.lerp(_net_target_pos, lerp_w)
+		rotation.y = lerp_angle(rotation.y, _net_target_rot_y, lerp_w)
+
+	if stun_timer > 0.0:
+		_update_stun_ruckel_animation(delta)
+	else:
+		_update_visual_animation(delta, _net_steer)
 
 
 func _update_jump_physics(delta: float) -> void:
@@ -682,7 +848,7 @@ func trigger_ramp_jump(impulse: float, boost: float) -> void:
 	current_speed += boost
 	_quack_timer = 0.55
 	_squash_amount = 0.24
-	if is_player:
+	if is_human:
 		emit_signal("status_event", self, "Juhu!")
 
 
@@ -716,7 +882,7 @@ func apply_mini_curse(duration: float) -> void:
 	if shield_timer > 0.0:
 		return
 	mini_timer = maxf(mini_timer, duration)
-	if is_player:
+	if is_human:
 		emit_signal("status_event", self, "Mini-Quak!")
 
 
@@ -725,7 +891,7 @@ func collect_soap_bubble(amount: float) -> void:
 	energy = minf(GameData.MAX_ENERGY, energy + amount)
 	_quack_timer = maxf(_quack_timer, 0.22)
 	_happy_hop_timer = 0.35
-	if is_player and not was_full and energy >= GameData.MAX_ENERGY:
+	if is_human and not was_full and energy >= GameData.MAX_ENERGY:
 		emit_signal("status_event", self, "%s bereit!" % duck_data.special_name)
 
 
@@ -752,7 +918,7 @@ func activate_nitro() -> bool:
 	nitro_timer = maxf(nitro_timer, NITRO_DURATION)
 	_quack_timer = maxf(_quack_timer, 0.45)
 	_squash_amount = 0.18
-	if is_player:
+	if is_human:
 		emit_signal("status_event", self, "Turbo!")
 	return true
 
@@ -793,7 +959,9 @@ func fire_targeted_homing_shot(target: Node3D) -> void:
 	proj.direction = dir
 	proj.racers_ref = all_racers
 	projectiles_parent.add_child(proj)
-	proj.global_position = global_position + dir * 2.5 + Vector3(0, 0.95, 0)
+	var spawn_pos := global_position + dir * 2.5 + Vector3(0, 0.95, 0)
+	proj.global_position = spawn_pos
+	emit_signal("projectile_spawned", self, spawn_pos, dir, true, target as Racer)
 
 
 func _spawn_projectile(angle_offset_rad: float, homing: bool) -> void:
@@ -809,7 +977,9 @@ func _spawn_projectile(angle_offset_rad: float, homing: bool) -> void:
 	proj.direction = forward
 	proj.racers_ref = all_racers
 	projectiles_parent.add_child(proj)
-	proj.global_position = global_position + proj.direction * 2.5 + Vector3(0, 0.95, 0)
+	var spawn_pos := global_position + proj.direction * 2.5 + Vector3(0, 0.95, 0)
+	proj.global_position = spawn_pos
+	emit_signal("projectile_spawned", self, spawn_pos, proj.direction, homing, null)
 
 
 func activate_special() -> bool:
@@ -823,21 +993,21 @@ func activate_special() -> bool:
 	match duck_data.special_id:
 		"double_speed":
 			double_speed_timer = duck_data.special_duration
-			if is_player:
+			if is_human:
 				emit_signal("status_event", self, "Turbo-Quak!")
 		"unstoppable":
 			unstoppable_timer = duck_data.special_duration
-			if is_player:
+			if is_human:
 				emit_signal("status_event", self, "Wellenbrecher!")
 		"bubble_barrage":
 			emit_signal("special_triggered", self, "bubble_barrage")
 		"bubble_magnet":
 			magnet_timer = duck_data.special_duration
-			if is_player:
+			if is_human:
 				emit_signal("status_event", self, "Seifen-Magnet!")
 		"aqua_shield":
 			shield_timer = duck_data.special_duration
-			if is_player:
+			if is_human:
 				emit_signal("status_event", self, "Seifen-Schild!")
 		"shockwave":
 			nitro_timer = maxf(nitro_timer, 5.0)
@@ -868,7 +1038,7 @@ func trigger_stun(reason: String = "Autsch!", source: String = "projectile") -> 
 	if stun_timer > 0.0 or invuln_timer > 0.0 or not race_started:
 		return
 	if shield_timer > 0.0:
-		if is_player:
+		if is_human:
 			emit_signal("status_event", self, "Abgewehrt!")
 		return
 	if source == "obstacle" and unstoppable_timer > 0.0:
@@ -877,7 +1047,7 @@ func trigger_stun(reason: String = "Autsch!", source: String = "projectile") -> 
 	stun_timer = GameData.STUN_DURATION
 	nitro_timer = 0.0
 	current_speed = 0.0
-	if is_player:
+	if is_human:
 		emit_signal("status_event", self, reason)
 
 

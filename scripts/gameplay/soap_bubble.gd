@@ -1,7 +1,11 @@
 class_name SoapBubble
 extends Area3D
 
+signal collected(bubble_index: int)
+
 const RESPAWN_TIME: float = 5.0
+
+var bubble_index: int = -1
 
 var _mesh_instance: MeshInstance3D
 var _highlight_instance: MeshInstance3D
@@ -30,10 +34,19 @@ func is_active() -> bool:
 func collect_by(body: Node3D) -> void:
 	if not _active:
 		return
+	if not NetworkManager.is_host():
+		return
 	if body.has_method("collect_soap_bubble"):
 		body.collect_soap_bubble(GameData.BUBBLE_ENERGY_GAIN)
 		_set_active(false)
 		_respawn_timer = RESPAWN_TIME
+		if bubble_index >= 0:
+			emit_signal("collected", bubble_index)
+
+
+func force_collect_visual() -> void:
+	_set_active(false)
+	_respawn_timer = RESPAWN_TIME
 
 
 func _build_visual() -> void:
@@ -98,12 +111,7 @@ func _process(delta: float) -> void:
 
 
 func _on_body_entered(body: Node3D) -> void:
-	if not _active:
-		return
-	if body.has_method("collect_soap_bubble"):
-		body.collect_soap_bubble(GameData.BUBBLE_ENERGY_GAIN)
-		_set_active(false)
-		_respawn_timer = RESPAWN_TIME
+	collect_by(body)
 
 
 func _set_active(value: bool) -> void:

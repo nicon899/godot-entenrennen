@@ -14,6 +14,7 @@ var direction: Vector3 = Vector3.FORWARD
 var racers_ref: Array = []
 var is_homing: bool = false
 var custom_lifetime: float = 0.0
+var is_visual_only: bool = false
 
 var _locked_target: Node3D = null
 var _age: float = 0.0
@@ -134,7 +135,8 @@ func _on_body_entered(body: Node3D) -> void:
 	if body == shooter:
 		return
 	if body.has_method("trigger_stun"):
-		body.trigger_stun("Plattsch!")
+		if not is_visual_only:
+			body.trigger_stun("Plattsch!")
 		queue_free()
 
 

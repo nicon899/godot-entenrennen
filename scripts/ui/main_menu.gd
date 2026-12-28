@@ -36,14 +36,55 @@ var _track_desc_lbl: Label
 var _diff_buttons: Array[Button] = []
 var _ai_desc_lbl: Label
 
+# Online Multiplayer Lobby UI
+var _mp_panel: PanelContainer
+var _mp_setup_box: VBoxContainer
+var _mp_lobby_box: VBoxContainer
+var _mp_name_edit: LineEdit
+var _mp_code_edit: LineEdit
+var _mp_status_lbl: Label
+var _mp_room_code_lbl: Label
+var _mp_copy_btn: Button
+var _mp_players_lbl: Label
+var _mp_ai_minus_btn: Button
+var _mp_ai_plus_btn: Button
+var _mp_ai_count_lbl: Label
+var _mp_start_race_btn: Button
+var _mp_wait_lbl: Label
+var _mp_turn_box: VBoxContainer
+var _mp_turn_url_edit: LineEdit
+var _mp_turn_user_edit: LineEdit
+var _mp_turn_pass_edit: LineEdit
+
 
 func _ready() -> void:
 	_build_3d_preview_stage()
 	_build_menu_ui()
+	_connect_network_signals()
 	_refresh_all()
+	if NetworkManager.is_multiplayer:
+		_open_mp_panel()
+		_refresh_mp_ui()
+
+
+func _exit_tree() -> void:
+	if NetworkManager.room_created.is_connected(_on_net_room_created):
+		NetworkManager.room_created.disconnect(_on_net_room_created)
+	if NetworkManager.connection_status_changed.is_connected(_on_net_status_changed):
+		NetworkManager.connection_status_changed.disconnect(_on_net_status_changed)
+	if NetworkManager.lobby_updated.is_connected(_on_net_lobby_updated):
+		NetworkManager.lobby_updated.disconnect(_on_net_lobby_updated)
+	if NetworkManager.race_starting.is_connected(_on_net_race_starting):
+		NetworkManager.race_starting.disconnect(_on_net_race_starting)
+	if NetworkManager.connection_failed.is_connected(_on_net_connection_failed):
+		NetworkManager.connection_failed.disconnect(_on_net_connection_failed)
+	if NetworkManager.host_disconnected.is_connected(_on_net_host_disconnected):
+		NetworkManager.host_disconnected.disconnect(_on_net_host_disconnected)
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _mp_panel and _mp_panel.visible:
+		return
 	if event.is_action_pressed("ui_accept"):
 		_on_start_pressed()
 
@@ -377,11 +418,16 @@ func _build_menu_ui() -> void:
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(spacer)
 
-	# --- Big Glossy Play Button (pinned at bottom) ---
+	# --- Action Buttons (Solo + Online Multiplayer) ---
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 10)
+	vbox.add_child(btn_row)
+
 	var start_btn := Button.new()
 	start_btn.text = "Los geht's!"
+	start_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	start_btn.custom_minimum_size = Vector2(0, 46)
-	start_btn.add_theme_font_size_override("font_size", 22)
+	start_btn.add_theme_font_size_override("font_size", 20)
 	start_btn.add_theme_color_override("font_color", COL_NAVY)
 	start_btn.add_theme_color_override("font_hover_color", COL_NAVY)
 	start_btn.add_theme_color_override("font_pressed_color", COL_NAVY)
@@ -389,30 +435,423 @@ func _build_menu_ui() -> void:
 	start_btn.add_theme_stylebox_override("hover", _make_btn_style(COL_GOLD.lightened(0.12), COL_GOLD_DARK, 14, 4))
 	start_btn.add_theme_stylebox_override("pressed", _make_btn_style(COL_GOLD.darkened(0.06), COL_GOLD_DARK, 14, 2))
 	start_btn.pressed.connect(_on_start_pressed)
-	vbox.add_child(start_btn)
+	btn_row.add_child(start_btn)
+
+	var online_btn := Button.new()
+	online_btn.text = "Online"
+	online_btn.custom_minimum_size = Vector2(138, 46)
+	online_btn.add_theme_font_size_override("font_size", 19)
+	online_btn.add_theme_color_override("font_color", Color.WHITE)
+	online_btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	online_btn.add_theme_color_override("font_pressed_color", Color.WHITE)
+	online_btn.add_theme_stylebox_override("normal", _make_btn_style(COL_OCEAN, COL_OCEAN_DARK, 14, 4))
+	online_btn.add_theme_stylebox_override("hover", _make_btn_style(COL_OCEAN.lightened(0.10), COL_OCEAN_DARK, 14, 4))
+	online_btn.add_theme_stylebox_override("pressed", _make_btn_style(COL_OCEAN_DARK, COL_OCEAN_DARK, 14, 2))
+	online_btn.pressed.connect(_open_mp_panel)
+	btn_row.add_child(online_btn)
+
+	_build_multiplayer_panel(root)
+
+
+func _build_multiplayer_panel(root: Control) -> void:
+	_mp_panel = _make_card(COL_CARD, COL_CARD_BORDER, 20, 18, 14)
+	_mp_panel.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	_mp_panel.offset_left = 24
+	_mp_panel.offset_right = 446
+	_mp_panel.offset_top = 112
+	_mp_panel.offset_bottom = -78
+	_mp_panel.visible = false
+	root.add_child(_mp_panel)
+
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 8)
+	_mp_panel.add_child(outer)
+
+	var hdr := HBoxContainer.new()
+	outer.add_child(hdr)
+
+	var hdr_lbl := Label.new()
+	hdr_lbl.text = "ONLINE MULTIPLAYER"
+	hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr_lbl.add_theme_font_size_override("font_size", 16)
+	hdr_lbl.add_theme_color_override("font_color", COL_OCEAN_DARK)
+	hdr.add_child(hdr_lbl)
+
+	var close_btn := _make_arrow_btn("X", _on_mp_close_pressed)
+	close_btn.custom_minimum_size = Vector2(32, 28)
+	hdr.add_child(close_btn)
+
+	outer.add_child(_make_divider())
+
+	# --- View 1: Host or Join ---
+	_mp_setup_box = VBoxContainer.new()
+	_mp_setup_box.add_theme_constant_override("separation", 8)
+	outer.add_child(_mp_setup_box)
+
+	_mp_setup_box.add_child(_make_eyebrow("DEIN SPIELERNAME"))
+	_mp_name_edit = _make_line_edit("Name eingeben...", 18)
+	_mp_name_edit.text = NetworkManager.local_player_name if not NetworkManager.local_player_name.is_empty() else GameData.get_selected_duck().display_name
+	_mp_setup_box.add_child(_mp_name_edit)
+
+	var host_btn := Button.new()
+	host_btn.text = "Neuen Raum erstellen"
+	host_btn.custom_minimum_size = Vector2(0, 40)
+	host_btn.add_theme_font_size_override("font_size", 16)
+	host_btn.add_theme_color_override("font_color", COL_NAVY)
+	host_btn.add_theme_color_override("font_hover_color", COL_NAVY)
+	host_btn.add_theme_stylebox_override("normal", _make_btn_style(COL_GOLD, COL_GOLD_DARK, 12, 3))
+	host_btn.add_theme_stylebox_override("hover", _make_btn_style(COL_GOLD.lightened(0.10), COL_GOLD_DARK, 12, 3))
+	host_btn.pressed.connect(_on_mp_host_pressed)
+	_mp_setup_box.add_child(host_btn)
+
+	_mp_setup_box.add_child(_make_divider())
+	_mp_setup_box.add_child(_make_eyebrow("ODER PER RAUMCODE BEITRETEN"))
+
+	var join_row := HBoxContainer.new()
+	join_row.add_theme_constant_override("separation", 8)
+	_mp_setup_box.add_child(join_row)
+
+	_mp_code_edit = _make_line_edit("z. B. K7M2P", 5)
+	_mp_code_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mp_code_edit.text_submitted.connect(func(_t): _on_mp_join_pressed())
+	join_row.add_child(_mp_code_edit)
+
+	var join_btn := Button.new()
+	join_btn.text = "Beitreten"
+	join_btn.custom_minimum_size = Vector2(118, 36)
+	join_btn.add_theme_font_size_override("font_size", 15)
+	join_btn.add_theme_color_override("font_color", Color.WHITE)
+	join_btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	join_btn.add_theme_stylebox_override("normal", _make_btn_style(COL_OCEAN, COL_OCEAN_DARK, 10, 3))
+	join_btn.add_theme_stylebox_override("hover", _make_btn_style(COL_OCEAN.lightened(0.08), COL_OCEAN_DARK, 10, 3))
+	join_btn.pressed.connect(_on_mp_join_pressed)
+	join_row.add_child(join_btn)
+
+	# Collapsible optional TURN settings for strict mobile networks
+	var turn_toggle := Button.new()
+	turn_toggle.text = "Erweitert: Optionaler TURN-Server ▾"
+	turn_toggle.flat = true
+	turn_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	turn_toggle.add_theme_font_size_override("font_size", 12)
+	turn_toggle.add_theme_color_override("font_color", COL_MUTED)
+	turn_toggle.add_theme_color_override("font_hover_color", COL_OCEAN_DARK)
+	turn_toggle.pressed.connect(func(): _mp_turn_box.visible = not _mp_turn_box.visible)
+	_mp_setup_box.add_child(turn_toggle)
+
+	_mp_turn_box = VBoxContainer.new()
+	_mp_turn_box.add_theme_constant_override("separation", 4)
+	_mp_turn_box.visible = false
+	_mp_setup_box.add_child(_mp_turn_box)
+
+	_mp_turn_url_edit = _make_line_edit("turn:turn.cloudflare.com:3478 (optional)", 120)
+	_mp_turn_url_edit.text = NetworkManager.custom_turn_url
+	_mp_turn_user_edit = _make_line_edit("TURN Benutzername (optional)", 120)
+	_mp_turn_user_edit.text = NetworkManager.custom_turn_username
+	_mp_turn_pass_edit = _make_line_edit("TURN Passwort / Token (optional)", 160)
+	_mp_turn_pass_edit.secret = true
+	_mp_turn_pass_edit.text = NetworkManager.custom_turn_credential
+	_mp_turn_box.add_child(_mp_turn_url_edit)
+	_mp_turn_box.add_child(_mp_turn_user_edit)
+	_mp_turn_box.add_child(_mp_turn_pass_edit)
+
+	# --- View 2: Active Lobby ---
+	_mp_lobby_box = VBoxContainer.new()
+	_mp_lobby_box.add_theme_constant_override("separation", 8)
+	_mp_lobby_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_mp_lobby_box.visible = false
+	outer.add_child(_mp_lobby_box)
+
+	var code_row := HBoxContainer.new()
+	code_row.add_theme_constant_override("separation", 8)
+	_mp_lobby_box.add_child(code_row)
+
+	var code_card := _make_card(Color(0.88, 0.96, 1.0), COL_OCEAN, 12, 12, 6)
+	code_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	code_row.add_child(code_card)
+
+	_mp_room_code_lbl = Label.new()
+	_mp_room_code_lbl.text = "Code: -----"
+	_mp_room_code_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mp_room_code_lbl.add_theme_font_size_override("font_size", 22)
+	_mp_room_code_lbl.add_theme_color_override("font_color", COL_NAVY)
+	code_card.add_child(_mp_room_code_lbl)
+
+	_mp_copy_btn = Button.new()
+	_mp_copy_btn.text = "Kopieren"
+	_mp_copy_btn.custom_minimum_size = Vector2(96, 38)
+	_mp_copy_btn.add_theme_font_size_override("font_size", 14)
+	_mp_copy_btn.add_theme_color_override("font_color", Color.WHITE)
+	_mp_copy_btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	_mp_copy_btn.add_theme_stylebox_override("normal", _make_btn_style(COL_OCEAN, COL_OCEAN_DARK, 10, 3))
+	_mp_copy_btn.add_theme_stylebox_override("hover", _make_btn_style(COL_OCEAN.lightened(0.08), COL_OCEAN_DARK, 10, 3))
+	_mp_copy_btn.pressed.connect(_on_mp_copy_code)
+	code_row.add_child(_mp_copy_btn)
+
+	_mp_lobby_box.add_child(_make_eyebrow("SPIELER IN DER LOBBY"))
+
+	var list_scroll := ScrollContainer.new()
+	list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	list_scroll.custom_minimum_size = Vector2(0, 120)
+	list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_mp_lobby_box.add_child(list_scroll)
+
+	_mp_players_lbl = _make_body("", 14, COL_NAVY)
+	_mp_players_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list_scroll.add_child(_mp_players_lbl)
+
+	var ai_row := HBoxContainer.new()
+	ai_row.add_theme_constant_override("separation", 8)
+	_mp_lobby_box.add_child(ai_row)
+
+	_mp_ai_minus_btn = _make_arrow_btn("-", func(): _change_mp_ai_count(-1))
+	ai_row.add_child(_mp_ai_minus_btn)
+
+	_mp_ai_count_lbl = Label.new()
+	_mp_ai_count_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mp_ai_count_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mp_ai_count_lbl.add_theme_font_size_override("font_size", 14)
+	_mp_ai_count_lbl.add_theme_color_override("font_color", COL_NAVY)
+	ai_row.add_child(_mp_ai_count_lbl)
+
+	_mp_ai_plus_btn = _make_arrow_btn("+", func(): _change_mp_ai_count(1))
+	ai_row.add_child(_mp_ai_plus_btn)
+
+	_mp_wait_lbl = _make_body("Warte darauf, dass der Host das Rennen startet... (Du kannst rechts Ente & Boot wechseln!)", 12, COL_MUTED)
+	_mp_lobby_box.add_child(_mp_wait_lbl)
+
+	_mp_start_race_btn = Button.new()
+	_mp_start_race_btn.text = "Online-Rennen starten!"
+	_mp_start_race_btn.custom_minimum_size = Vector2(0, 42)
+	_mp_start_race_btn.add_theme_font_size_override("font_size", 17)
+	_mp_start_race_btn.add_theme_color_override("font_color", COL_NAVY)
+	_mp_start_race_btn.add_theme_color_override("font_hover_color", COL_NAVY)
+	_mp_start_race_btn.add_theme_stylebox_override("normal", _make_btn_style(COL_GOLD, COL_GOLD_DARK, 12, 4))
+	_mp_start_race_btn.add_theme_stylebox_override("hover", _make_btn_style(COL_GOLD.lightened(0.10), COL_GOLD_DARK, 12, 4))
+	_mp_start_race_btn.pressed.connect(_on_mp_start_race_pressed)
+	_mp_lobby_box.add_child(_mp_start_race_btn)
+
+	var leave_btn := Button.new()
+	leave_btn.text = "Raum verlassen"
+	leave_btn.custom_minimum_size = Vector2(0, 32)
+	leave_btn.add_theme_font_size_override("font_size", 13)
+	leave_btn.add_theme_color_override("font_color", Color(0.76, 0.18, 0.16))
+	leave_btn.add_theme_stylebox_override("normal", _make_btn_style(Color(0.96, 0.90, 0.89), Color(0.86, 0.72, 0.70), 10, 2))
+	leave_btn.add_theme_stylebox_override("hover", _make_btn_style(Color(0.98, 0.93, 0.92), Color(0.86, 0.72, 0.70), 10, 2))
+	leave_btn.pressed.connect(_on_mp_leave_pressed)
+	_mp_lobby_box.add_child(leave_btn)
+
+	# --- Status footer ---
+	_mp_status_lbl = _make_body("Serverloses WebRTC (Web & Smartphone).", 12, COL_MUTED)
+	outer.add_child(_mp_status_lbl)
+
+
+func _make_line_edit(placeholder: String, max_len: int) -> LineEdit:
+	var le := LineEdit.new()
+	le.placeholder_text = placeholder
+	le.max_length = max_len
+	le.custom_minimum_size = Vector2(0, 34)
+	le.add_theme_font_size_override("font_size", 15)
+	le.add_theme_color_override("font_color", COL_NAVY)
+	le.add_theme_color_override("font_placeholder_color", Color(0.52, 0.58, 0.66))
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color.WHITE
+	sb.border_color = COL_CARD_BORDER
+	sb.border_width_left = 2
+	sb.border_width_right = 2
+	sb.border_width_top = 2
+	sb.border_width_bottom = 2
+	sb.corner_radius_top_left = 8
+	sb.corner_radius_top_right = 8
+	sb.corner_radius_bottom_left = 8
+	sb.corner_radius_bottom_right = 8
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	le.add_theme_stylebox_override("normal", sb)
+	le.add_theme_stylebox_override("focus", sb)
+	return le
+
+
+func _connect_network_signals() -> void:
+	NetworkManager.room_created.connect(_on_net_room_created)
+	NetworkManager.connection_status_changed.connect(_on_net_status_changed)
+	NetworkManager.lobby_updated.connect(_on_net_lobby_updated)
+	NetworkManager.race_starting.connect(_on_net_race_starting)
+	NetworkManager.connection_failed.connect(_on_net_connection_failed)
+	NetworkManager.host_disconnected.connect(_on_net_host_disconnected)
+
+
+func _open_mp_panel() -> void:
+	_mp_panel.visible = true
+	_refresh_mp_ui()
+
+
+func _on_mp_close_pressed() -> void:
+	if NetworkManager.is_multiplayer:
+		NetworkManager.leave_room()
+	_mp_panel.visible = false
+	_refresh_all()
+
+
+func _apply_turn_inputs() -> void:
+	NetworkManager.custom_turn_url = _mp_turn_url_edit.text.strip_edges()
+	NetworkManager.custom_turn_username = _mp_turn_user_edit.text.strip_edges()
+	NetworkManager.custom_turn_credential = _mp_turn_pass_edit.text.strip_edges()
+
+
+func _on_mp_host_pressed() -> void:
+	_apply_turn_inputs()
+	_mp_status_lbl.add_theme_color_override("font_color", COL_MUTED)
+	if NetworkManager.host_room(_mp_name_edit.text):
+		_refresh_mp_ui()
+
+
+func _on_mp_join_pressed() -> void:
+	_apply_turn_inputs()
+	_mp_status_lbl.add_theme_color_override("font_color", COL_MUTED)
+	if NetworkManager.join_room(_mp_code_edit.text, _mp_name_edit.text):
+		_refresh_mp_ui()
+
+
+func _on_mp_copy_code() -> void:
+	if not NetworkManager.room_code.is_empty():
+		DisplayServer.clipboard_set(NetworkManager.room_code)
+		_mp_copy_btn.text = "Kopiert!"
+		await get_tree().create_timer(1.5).timeout
+		if is_instance_valid(_mp_copy_btn):
+			_mp_copy_btn.text = "Kopieren"
+
+
+func _change_mp_ai_count(delta_val: int) -> void:
+	if not NetworkManager.is_host():
+		return
+	NetworkManager.set_ai_count(NetworkManager.get_effective_ai_count() + delta_val)
+	_refresh_mp_ui()
+
+
+func _on_mp_start_race_pressed() -> void:
+	NetworkManager.start_multiplayer_race()
+
+
+func _on_mp_leave_pressed() -> void:
+	NetworkManager.leave_room()
+	_mp_status_lbl.text = "Raum verlassen."
+	_mp_status_lbl.add_theme_color_override("font_color", COL_MUTED)
+	_refresh_mp_ui()
+
+
+func _on_net_room_created(_code: String) -> void:
+	_refresh_mp_ui()
+
+
+func _on_net_status_changed(txt: String) -> void:
+	if _mp_status_lbl:
+		_mp_status_lbl.text = txt
+		_mp_status_lbl.add_theme_color_override("font_color", COL_OCEAN_DARK)
+
+
+func _on_net_lobby_updated() -> void:
+	_refresh_all()
+	_refresh_mp_ui()
+
+
+func _on_net_race_starting(_cfg: Dictionary) -> void:
+	get_tree().change_scene_to_file("res://scenes/race.tscn")
+
+
+func _on_net_connection_failed(reason: String) -> void:
+	if _mp_status_lbl:
+		_mp_status_lbl.text = reason
+		_mp_status_lbl.add_theme_color_override("font_color", Color(0.82, 0.18, 0.16))
+	_refresh_mp_ui()
+
+
+func _on_net_host_disconnected() -> void:
+	if _mp_status_lbl:
+		_mp_status_lbl.text = "Der Host hat den Raum geschlossen."
+		_mp_status_lbl.add_theme_color_override("font_color", Color(0.82, 0.18, 0.16))
+	_refresh_mp_ui()
+
+
+func _refresh_mp_ui() -> void:
+	if _mp_panel == null:
+		return
+	var in_room := NetworkManager.is_multiplayer
+	_mp_setup_box.visible = not in_room
+	_mp_lobby_box.visible = in_room
+	if not in_room:
+		return
+
+	_mp_room_code_lbl.text = "Code: %s" % NetworkManager.room_code
+	var am_host := NetworkManager.is_host()
+	var eff_ai := NetworkManager.get_effective_ai_count()
+	var max_ai := NetworkManager.get_max_ai_count()
+	var total_ducks := NetworkManager.players.size() + eff_ai
+	_mp_ai_count_lbl.text = "KI-Gegner: %d  (Gesamt: %d / %d)" % [eff_ai, total_ducks, NetworkManager.MAX_PLAYERS]
+	_mp_ai_minus_btn.visible = am_host
+	_mp_ai_plus_btn.visible = am_host
+	_mp_ai_minus_btn.disabled = (eff_ai <= 0)
+	_mp_ai_plus_btn.disabled = (eff_ai >= max_ai)
+	_mp_start_race_btn.visible = am_host
+	_mp_wait_lbl.visible = not am_host
+
+	var my_id := multiplayer.get_unique_id() if multiplayer.multiplayer_peer != null else 1
+	var peer_ids: Array = NetworkManager.players.keys()
+	peer_ids.sort()
+	var lines: Array[String] = []
+	for pid in peer_ids:
+		var info: Dictionary = NetworkManager.players[pid]
+		var d_idx := clampi(int(info.get("duck_index", 0)), 0, GameData.ducks.size() - 1)
+		var b_idx := clampi(int(info.get("boat_index", 0)), 0, GameData.boats.size() - 1)
+		var role_tag := ""
+		if int(pid) == 1:
+			role_tag += " [Host]"
+		if int(pid) == my_id:
+			role_tag += " (Du)"
+		lines.append("• %s%s\n   %s · %s" % [
+			String(info.get("name", "Spieler")),
+			role_tag,
+			GameData.ducks[d_idx].display_name,
+			GameData.boats[b_idx].display_name,
+		])
+	if lines.is_empty():
+		_mp_players_lbl.text = "Verbinde mit Lobby..."
+	else:
+		_mp_players_lbl.text = "\n".join(lines)
 
 
 func _cycle_duck(dir: int) -> void:
 	var n := GameData.ducks.size()
 	GameData.selected_duck_index = (GameData.selected_duck_index + dir + n) % n
 	_refresh_all()
+	if NetworkManager.is_multiplayer:
+		NetworkManager.update_local_selection()
 
 
 func _cycle_boat(dir: int) -> void:
 	var n := GameData.boats.size()
 	GameData.selected_boat_index = (GameData.selected_boat_index + dir + n) % n
 	_refresh_all()
+	if NetworkManager.is_multiplayer:
+		NetworkManager.update_local_selection()
 
 
 func _cycle_track(dir: int) -> void:
+	if NetworkManager.is_multiplayer and not NetworkManager.is_host():
+		return
 	var n := GameData.tracks.size()
 	GameData.selected_track_index = (GameData.selected_track_index + dir + n) % n
 	_refresh_all()
+	if NetworkManager.is_multiplayer:
+		NetworkManager.update_host_lobby_settings()
 
 
 func _select_ai_diff(idx: int) -> void:
+	if NetworkManager.is_multiplayer and not NetworkManager.is_host():
+		return
 	GameData.selected_ai_difficulty = idx
 	_refresh_all()
+	if NetworkManager.is_multiplayer:
+		NetworkManager.update_host_lobby_settings()
 
 
 func _refresh_all() -> void:
@@ -455,6 +894,8 @@ func _refresh_all() -> void:
 
 
 func _on_start_pressed() -> void:
+	if NetworkManager.is_multiplayer:
+		NetworkManager.leave_room()
 	get_tree().change_scene_to_file("res://scenes/race.tscn")
 
 

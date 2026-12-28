@@ -147,5 +147,7 @@ void fragment() {
 
 
 func _on_body_entered(body: Node3D) -> void:
+	if not NetworkManager.is_host():
+		return
 	if body.has_method("trigger_ramp_jump"):
 		body.trigger_ramp_jump(jump_impulse, speed_boost)
