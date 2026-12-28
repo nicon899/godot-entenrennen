@@ -3,9 +3,11 @@ extends Area3D
 
 # "fast" = fließendes Wasser (Strömung, schneller)
 # "slow" = flacher Wasserstand (türkis-klares Flachwasser über Sandbank, langsamer)
+# "lava" = glühender Lavastrom (stunnt bei Berührung, außer man springt drüber!)
 var zone_kind: String = "fast"
 var zone_width: float = 9.5
 var zone_length: float = 28.0
+var _lava_bodies: Array[Node3D] = []
 
 
 func _ready() -> void:
@@ -32,7 +34,62 @@ func _build_visual() -> void:
 	mi.mesh = plane
 	mi.position = Vector3(0, 0.14, 0)
 
-	if zone_kind == "fast":
+	if zone_kind == "lava":
+		# Bubbling glowing magma stream with dark crust islands
+		var lava_shader := Shader.new()
+		lava_shader.code = """
+shader_type spatial;
+render_mode blend_mix, unshaded, cull_disabled;
+
+varying vec3 wp;
+
+float h21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.5);
+	return fract(p.x * p.y);
+}
+
+float vn(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+void vertex() {
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 centered = (UV - vec2(0.5)) * 2.0;
+	float wobble = (vn(wp.xz * 0.22 + TIME * 0.15) - 0.5) * 0.22;
+	float dist = length(centered * vec2(1.02, 0.96)) + wobble;
+	float mask = 1.0 - smoothstep(0.55, 0.98, dist);
+
+	float n1 = vn(wp.xz * 0.35 + vec2(TIME * 0.35, -TIME * 0.28));
+	float n2 = vn(wp.xz * 0.65 - vec2(TIME * 0.22, TIME * 0.40));
+	float heat = clamp(n1 * 0.6 + n2 * 0.65, 0.0, 1.0);
+
+	vec3 crust = vec3(0.16, 0.06, 0.05);
+	vec3 red_hot = vec3(0.95, 0.22, 0.04);
+	vec3 yellow_core = vec3(1.0, 0.86, 0.18);
+	vec3 col = mix(crust, red_hot, smoothstep(0.28, 0.62, heat));
+	col = mix(col, yellow_core, smoothstep(0.66, 0.92, heat));
+
+	// Bright glowing edge rim
+	float rim = smoothstep(0.55, 0.88, dist) * mask;
+	col = mix(col, vec3(1.0, 0.55, 0.10), rim * 0.6);
+
+	ALBEDO = col;
+	ALPHA = mask * 0.94;
+}
+"""
+		var lmat := ShaderMaterial.new()
+		lmat.shader = lava_shader
+		mi.material_override = lmat
+		mi.position = Vector3(0, 0.18, 0)
+		add_child(mi)
+	elif zone_kind == "fast":
 		# Feathered rushing turquoise current with whitewater streaks & animated chevrons
 		var shader := Shader.new()
 		shader.code = """
@@ -168,8 +225,28 @@ void fragment() {
 				add_child(cm)
 
 
+func _physics_process(_delta: float) -> void:
+	if zone_kind != "lava" or not NetworkManager.is_host():
+		return
+	for body in _lava_bodies:
+		if not is_instance_valid(body):
+			continue
+		if body.has_method("is_ignoring_obstacles") and body.is_ignoring_obstacles():
+			continue
+		if body.has_method("trigger_stun"):
+			body.trigger_stun("Heiß!!", "obstacle")
+
+
 func _on_body_entered(body: Node3D) -> void:
 	if not NetworkManager.is_host():
+		return
+	if zone_kind == "lava":
+		if not _lava_bodies.has(body):
+			_lava_bodies.append(body)
+		if body.has_method("is_ignoring_obstacles") and body.is_ignoring_obstacles():
+			return
+		if body.has_method("trigger_stun"):
+			body.trigger_stun("Heiß!!", "obstacle")
 		return
 	if body.has_method("enter_surface_zone"):
 		body.enter_surface_zone(zone_kind)
@@ -177,6 +254,9 @@ func _on_body_entered(body: Node3D) -> void:
 
 func _on_body_exited(body: Node3D) -> void:
 	if not NetworkManager.is_host():
+		return
+	if zone_kind == "lava":
+		_lava_bodies.erase(body)
 		return
 	if body.has_method("exit_surface_zone"):
 		body.exit_surface_zone(zone_kind)

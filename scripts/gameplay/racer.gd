@@ -72,8 +72,10 @@ var _shoot_cooldown: float = 0.0
 # Surface zones & Jumping
 var _fast_zone_count: int = 0
 var _slow_zone_count: int = 0
+var water_base_y: float = 0.0
 var height_y: float = 0.0
 var vertical_vel: float = 0.0
+var _waterfall_banner_cd: float = 0.0
 
 # Physics & visuals
 var current_speed: float = 0.0
@@ -194,6 +196,8 @@ func _physics_process(delta: float) -> void:
 	_bob_time += delta
 	if _bump_cooldown > 0.0:
 		_bump_cooldown = maxf(0.0, _bump_cooldown - delta)
+	if _waterfall_banner_cd > 0.0:
+		_waterfall_banner_cd = maxf(0.0, _waterfall_banner_cd - delta)
 
 	if is_network_puppet:
 		_update_puppet(delta)
@@ -376,7 +380,7 @@ func _apply_boat_physics(delta: float, throttle: float, steer: float) -> void:
 	velocity.y = 0.0
 	move_and_slide()
 	_handle_boat_bump_collisions()
-	global_position.y = height_y
+	global_position.y = water_base_y + height_y
 
 
 func _handle_boat_bump_collisions() -> void:
@@ -421,7 +425,7 @@ func get_net_state() -> Array:
 		global_position.z,
 		rotation.y,
 		current_speed,
-		height_y,
+		global_position.y,
 		vertical_vel,
 		energy,
 		current_lap,
@@ -449,7 +453,14 @@ func apply_net_state(s: Array) -> void:
 	_net_has_snapshot = true
 
 	current_speed = float(s[3])
-	height_y = ty
+	if track_data != null and track_data.has_elevation and track_curve != null:
+		var off := track_curve.get_closest_offset(Vector3(tx, 0.0, tz))
+		var t_val := clampf(off / track_length, 0.0, 1.0)
+		water_base_y = track_data.sample_elevation(t_val)
+		height_y = maxf(0.0, ty - water_base_y)
+	else:
+		water_base_y = 0.0
+		height_y = maxf(0.0, ty)
 	vertical_vel = float(s[5])
 	energy = float(s[6])
 	current_lap = int(s[7])
@@ -501,24 +512,59 @@ func _update_puppet(delta: float) -> void:
 		_update_visual_animation(delta, _net_steer)
 
 
+func _get_closest_track_offset() -> float:
+	if track_curve == null:
+		return 0.0
+	return track_curve.get_closest_offset(Vector3(global_position.x, 0.0, global_position.z))
+
+
 func _update_jump_physics(delta: float) -> void:
+	if track_data != null and track_data.has_elevation and track_curve != null:
+		var offset := _get_closest_track_offset()
+		var t_val := clampf(offset / track_length, 0.0, 1.0)
+		var target_y: float = track_data.sample_elevation(t_val)
+		var cur_world_y := water_base_y + height_y
+
+		if target_y < cur_world_y - 0.35:
+			# Plunging over a sharp waterfall edge! Keep current world height & fall naturally under gravity
+			water_base_y = target_y
+			height_y = cur_world_y - water_base_y
+			if height_y > 3.0 and _waterfall_banner_cd <= 0.0:
+				_waterfall_banner_cd = 2.5
+				_quack_timer = 0.65
+				if is_human:
+					emit_signal("status_event", self, "Wasserfall!")
+		else:
+			# Smoothly climbing uphill or cruising on a flat terrace
+			water_base_y = target_y
+			if cur_world_y <= water_base_y:
+				height_y = 0.0
+				vertical_vel = maxf(0.0, vertical_vel)
+			else:
+				height_y = cur_world_y - water_base_y
+
 	if height_y > 0.0 or vertical_vel > 0.0:
 		_was_airborne = true
 		vertical_vel -= GRAVITY * delta
 		height_y += vertical_vel * delta
 		if height_y <= 0.0:
+			var impact_speed := -vertical_vel
 			height_y = 0.0
 			vertical_vel = 0.0
 			if _was_airborne:
 				_was_airborne = false
-				_squash_amount = -0.26 # Juicy squash on splashdown!
-	global_position.y = height_y
+				if impact_speed > 12.0:
+					_squash_amount = -0.34 # Big waterfall splashdown!
+					current_speed += 5.0
+				else:
+					_squash_amount = -0.26 # Juicy squash on splashdown!
+	global_position.y = water_base_y + height_y
 
 
 func _keep_within_track_bounds(delta: float) -> void:
 	if track_curve == null:
 		return
-	var offset := track_curve.get_closest_offset(Vector3(global_position.x, 0.0, global_position.z))
+	var offset := _get_closest_track_offset()
 	var t := clampf(offset / track_length, 0.0, 1.0)
 	var center := track_curve.sample_baked(offset)
 	var diff := Vector3(global_position.x - center.x, 0.0, global_position.z - center.z)
@@ -588,7 +634,7 @@ func _update_magnet_and_shield(delta: float) -> void:
 func _update_track_progress() -> void:
 	if track_curve == null:
 		return
-	var offset := track_curve.get_closest_offset(Vector3(global_position.x, 0.0, global_position.z))
+	var offset := _get_closest_track_offset()
 	var new_t := clampf(offset / track_length, 0.0, 1.0)
 
 	if new_t > 0.35 and new_t < 0.65:
@@ -1063,7 +1109,7 @@ func _compute_ai_controls(delta: float) -> Vector2:
 		_ai_lane_offset = randf_range(-0.55, 0.55)
 		_ai_split_side = -1.0 if randf() < 0.5 else 1.0
 
-	var curr_offset := track_curve.get_closest_offset(Vector3(global_position.x, 0.0, global_position.z))
+	var curr_offset := _get_closest_track_offset()
 	var lookahead := fmod(curr_offset + 22.0, track_length)
 	var look_t := lookahead / track_length
 	var target_pos := track_curve.sample_baked(lookahead)

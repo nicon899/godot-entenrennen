@@ -101,7 +101,8 @@ func _physics_process(delta: float) -> void:
 
 	var spd := HOMING_SPEED if is_homing else SIMPLE_SPEED
 	global_position += direction * spd * delta
-	global_position.y = 0.95
+	if is_homing and _locked_target != null and is_instance_valid(_locked_target):
+		global_position.y = lerpf(global_position.y, _locked_target.global_position.y + 0.95, minf(1.0, delta * 8.0))
 
 	if _mesh:
 		_mesh.rotate_x(delta * 10.0)

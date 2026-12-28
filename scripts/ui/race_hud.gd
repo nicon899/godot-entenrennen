@@ -10,6 +10,7 @@ signal touch_homing_shot
 signal touch_special
 
 const TouchControlsScript = preload("res://scripts/ui/touch_controls.gd")
+const MinimapScript = preload("res://scripts/ui/minimap.gd")
 
 const COL_NAVY := Color(0.08, 0.17, 0.30)
 const COL_CARD := Color(0.98, 0.97, 0.93, 0.96)
@@ -44,6 +45,9 @@ var _pulse_time: float = 0.0
 var _pause_panel: PanelContainer
 var _pause_restart_btn: Button
 var _touch_toggle_btn: Button
+var _minimap_pause_btn: Button
+var _minimap: RaceMinimap
+var _minimap_toggle_btn: Button
 var _finish_panel: PanelContainer
 var _finish_title: Label
 var _finish_list: Label
@@ -89,6 +93,41 @@ func _build_ui() -> void:
 	tl_vbox.add_child(_track_label)
 	tl_vbox.add_child(_lap_label)
 	tl_vbox.add_child(_time_label)
+
+	# --- Top-Left below Lap Card: Semi-transparent Toggleable Minimap ---
+	_minimap = MinimapScript.new()
+	_minimap.position = Vector2(22, 126)
+	_minimap.size = Vector2(174, 174)
+	_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_minimap.visible = GameData.minimap_visible
+	root.add_child(_minimap)
+
+	_minimap_toggle_btn = Button.new()
+	_minimap_toggle_btn.position = Vector2(22, 304) if GameData.minimap_visible else Vector2(22, 126)
+	_minimap_toggle_btn.custom_minimum_size = Vector2(86, 26)
+	_minimap_toggle_btn.add_theme_font_size_override("font_size", 12)
+	_minimap_toggle_btn.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0, 0.92))
+	_minimap_toggle_btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	var mm_sb := StyleBoxFlat.new()
+	mm_sb.bg_color = Color(0.06, 0.14, 0.25, 0.56)
+	mm_sb.border_color = Color(0.45, 0.72, 0.92, 0.58)
+	mm_sb.border_width_left = 1
+	mm_sb.border_width_right = 1
+	mm_sb.border_width_top = 1
+	mm_sb.border_width_bottom = 2
+	mm_sb.corner_radius_top_left = 8
+	mm_sb.corner_radius_top_right = 8
+	mm_sb.corner_radius_bottom_left = 8
+	mm_sb.corner_radius_bottom_right = 8
+	_minimap_toggle_btn.add_theme_stylebox_override("normal", mm_sb)
+	var mm_sb_h := mm_sb.duplicate()
+	mm_sb_h.bg_color = Color(0.10, 0.24, 0.42, 0.72)
+	_minimap_toggle_btn.add_theme_stylebox_override("hover", mm_sb_h)
+	_minimap_toggle_btn.add_theme_stylebox_override("pressed", mm_sb_h)
+	_minimap_toggle_btn.focus_mode = Control.FOCUS_NONE
+	_minimap_toggle_btn.pressed.connect(_on_toggle_minimap)
+	root.add_child(_minimap_toggle_btn)
+	_refresh_minimap_toggle_ui()
 
 	# --- Top-Right: Big Arcade Placement ---
 	var tr_vbox := VBoxContainer.new()
@@ -229,6 +268,8 @@ func _build_ui() -> void:
 	p_vbox.add_child(_make_menu_button("Weiter", COL_GOLD, COL_GOLD_DARK, COL_NAVY, func(): emit_signal("resume_requested")))
 	_touch_toggle_btn = _make_menu_button(_get_touch_btn_text(), Color(0.89, 0.87, 0.82), COL_CARD_BORDER, COL_NAVY, _on_toggle_touch_mode)
 	p_vbox.add_child(_touch_toggle_btn)
+	_minimap_pause_btn = _make_menu_button(_get_minimap_btn_text(), Color(0.89, 0.87, 0.82), COL_CARD_BORDER, COL_NAVY, _on_toggle_minimap)
+	p_vbox.add_child(_minimap_pause_btn)
 	_pause_restart_btn = _make_menu_button("Neu starten", COL_OCEAN, COL_OCEAN_DARK, Color.WHITE, func(): emit_signal("restart_requested"))
 	p_vbox.add_child(_pause_restart_btn)
 	p_vbox.add_child(_make_menu_button("Hauptmenü", Color(0.89, 0.87, 0.82), COL_CARD_BORDER, COL_NAVY, func(): emit_signal("menu_requested")))
@@ -302,12 +343,43 @@ func show_event_banner(text: String, color: Color = Color.WHITE) -> void:
 	_event_timer = 1.65
 
 
+func setup_minimap(track_curve: Curve3D, track_length: float, racers: Array, player_racer) -> void:
+	if _minimap:
+		_minimap.setup(track_curve, track_length, racers, player_racer)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_M:
+		_on_toggle_minimap()
+
+
+func _get_minimap_btn_text() -> String:
+	return "Mini-Map: AN" if GameData.minimap_visible else "Mini-Map: AUS"
+
+
+func _on_toggle_minimap() -> void:
+	GameData.minimap_visible = not GameData.minimap_visible
+	if _minimap:
+		_minimap.visible = GameData.minimap_visible
+	_refresh_minimap_toggle_ui()
+
+
+func _refresh_minimap_toggle_ui() -> void:
+	if _minimap_toggle_btn:
+		_minimap_toggle_btn.text = "Karte ausblenden (M)" if GameData.minimap_visible else "Karte (M)"
+		_minimap_toggle_btn.position = Vector2(22, 304) if GameData.minimap_visible else Vector2(22, 126)
+	if _minimap_pause_btn:
+		_minimap_pause_btn.text = _get_minimap_btn_text()
+
+
 func set_paused(is_paused: bool, can_restart: bool = true) -> void:
 	_pause_panel.visible = is_paused
 	if _pause_restart_btn:
 		_pause_restart_btn.visible = can_restart
 	if is_paused and _touch_toggle_btn:
 		_touch_toggle_btn.text = _get_touch_btn_text()
+	if is_paused and _minimap_pause_btn:
+		_minimap_pause_btn.text = _get_minimap_btn_text()
 
 
 func _get_touch_btn_text() -> String:

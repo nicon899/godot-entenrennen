@@ -59,6 +59,7 @@ func _ready() -> void:
 
 	if hud:
 		hud.set_track_name(track_data.display_name)
+		hud.setup_minimap(_track_curve, _track_length, _racers, _player_racer)
 		if _waiting_for_players:
 			hud.show_countdown("...")
 		hud.restart_requested.connect(_on_restart_requested)
@@ -237,7 +238,8 @@ func _spawn_racers(track_data) -> void:
 		var right := forward.cross(Vector3.UP).normalized()
 
 		var spawn_pos := pos + right * lateral_x
-		spawn_pos.y = 0.0
+		spawn_pos.y = pos.y
+		racer.water_base_y = pos.y
 		racer.look_at_from_position(spawn_pos, spawn_pos + forward, Vector3.UP)
 
 		racer.lap_changed.connect(_on_racer_lap_changed)
@@ -645,9 +647,9 @@ func _on_racer_finished(racer) -> void:
 
 func _on_racer_status_event(racer, message: String) -> void:
 	var col := Color(1.0, 0.88, 0.2)
-	if message in ["Autsch!", "Plattsch!", "Mini-Quak!", "Getauscht!"]:
+	if message in ["Autsch!", "Plattsch!", "Mini-Quak!", "Getauscht!", "Heiß!!", "Nessie!", "Verbrannt!", "Strudel!"]:
 		col = Color(1.0, 0.36, 0.36)
-	elif message in ["Turbo!", "Juhu!"]:
+	elif message in ["Turbo!", "Juhu!", "Wasserfall!"]:
 		col = Color(0.28, 0.94, 1.0)
 	_send_banner_to_racer(racer, message, col)
 

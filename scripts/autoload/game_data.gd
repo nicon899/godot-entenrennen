@@ -4,7 +4,7 @@ const DuckDataScript = preload("res://scripts/data/duck_data.gd")
 const BoatDataScript = preload("res://scripts/data/boat_data.gd")
 const TrackDataScript = preload("res://scripts/data/track_data.gd")
 
-const GAME_VERSION: String = "0.2"
+const GAME_VERSION: String = "0.3"
 const TOTAL_LAPS: int = 3
 const TOTAL_RACERS: int = 12
 const MAX_ENERGY: float = 100.0
@@ -66,6 +66,7 @@ var selected_boat_index: int = 0
 var selected_track_index: int = 0
 var selected_ai_difficulty: int = 1 # Default: Flink
 var touch_mode: bool = false
+var minimap_visible: bool = true
 
 
 func _ready() -> void:
@@ -468,7 +469,198 @@ func _init_tracks() -> void:
 		{"t": 0.96, "lateral": -0.25, "kind": "buoy"},
 	])
 
-	tracks = [t1, t2, t3]
+	# Track 4: Nessie-Vulkansee (~1680m) - Spezialstrecke mit Lava, Geysiren, Strudeln & dem Monster von Loch Ness!
+	var t4 = TrackDataScript.new(
+		"nessie_vulkansee",
+		"Nessie-Vulkansee",
+		"Spezial",
+		"Glühende Lavaströme, feuerspeiende Geysire, Strudel und das Monster von Loch Ness!"
+	)
+	t4.water_color = Color(0.06, 0.48, 0.46)
+	t4.deep_water_color = Color(0.02, 0.18, 0.22)
+	t4.sky_top_color = Color(0.18, 0.16, 0.38)
+	t4.sky_horizon_color = Color(0.98, 0.50, 0.26)
+	t4.track_width = 21.0
+	t4.waypoints.assign([
+		Vector3(0, 0, 0),
+		Vector3(0, 0, -160),
+		Vector3(85, 0, -300),
+		Vector3(245, 0, -345),
+		Vector3(395, 0, -255),
+		Vector3(465, 0, -100),
+		Vector3(365, 0, 40),
+		Vector3(440, 0, 185),
+		Vector3(300, 0, 290),
+		Vector3(145, 0, 225),
+		Vector3(35, 0, 280),
+		Vector3(-85, 0, 185),
+		Vector3(-30, 0, 80),
+	])
+	t4.split_sections.assign([
+		{"t_start": 0.19, "t_end": 0.31, "extra_width": 17.0, "divider_width": 6.5},
+		{"t_start": 0.52, "t_end": 0.64, "extra_width": 17.0, "divider_width": 6.5},
+		{"t_start": 0.78, "t_end": 0.88, "extra_width": 16.0, "divider_width": 6.0},
+	])
+	t4.surface_zones.assign([
+		# Schneller Auftakt
+		{"t_start": 0.04, "t_end": 0.09, "lateral": 0.0, "width": 9.5, "kind": "fast"},
+		# Erster großer Lavastrom (mit Rampe direkt davor zum Drüberspringen!)
+		{"t_start": 0.13, "t_end": 0.16, "lateral": 0.0, "width": 11.5, "kind": "lava"},
+		# Split 1: Links schnell, rechts gefährliche Lava-Insel mit Turbo dahinter
+		{"t_start": 0.22, "t_end": 0.29, "lateral": -0.58, "width": 8.5, "kind": "fast"},
+		{"t_start": 0.23, "t_end": 0.28, "lateral": 0.56, "width": 8.5, "kind": "lava"},
+		# Lavasee am rechten Rand in der weiten Kurve
+		{"t_start": 0.39, "t_end": 0.44, "lateral": 0.42, "width": 9.5, "kind": "lava"},
+		{"t_start": 0.40, "t_end": 0.46, "lateral": -0.36, "width": 8.5, "kind": "fast"},
+		# Split 2: Rechts schneller Vulkan-Schuss, links Flachwasser
+		{"t_start": 0.55, "t_end": 0.62, "lateral": 0.58, "width": 8.5, "kind": "fast"},
+		{"t_start": 0.55, "t_end": 0.61, "lateral": -0.56, "width": 9.0, "kind": "slow"},
+		# Große mittige Lava-Grube (Rampe bei 0.69 springt genau drüber!)
+		{"t_start": 0.70, "t_end": 0.73, "lateral": 0.0, "width": 13.0, "kind": "lava"},
+		# Split 3: Links Lava am Rand, rechts Turbo
+		{"t_start": 0.80, "t_end": 0.86, "lateral": -0.56, "width": 8.0, "kind": "lava"},
+		{"t_start": 0.80, "t_end": 0.86, "lateral": 0.56, "width": 9.0, "kind": "fast"},
+		# Ziel-Endspurt
+		{"t_start": 0.92, "t_end": 0.97, "lateral": 0.0, "width": 10.5, "kind": "fast"},
+	])
+	t4.ramps.assign([
+		{"t": 0.12, "lateral": 0.0, "width": 7.5}, # Sprung über den 1. Lavastrom!
+		{"t": 0.22, "lateral": 0.56, "width": 6.5}, # Sprung über Split-Lava!
+		{"t": 0.36, "lateral": -0.20, "width": 7.0},
+		{"t": 0.51, "lateral": 0.0, "width": 7.0},
+		{"t": 0.69, "lateral": 0.0, "width": 8.0}, # Epischer Sprung über die große Lava-Grube!
+		{"t": 0.89, "lateral": 0.0, "width": 7.0},
+	])
+	t4.bubble_rows.assign([
+		0.03, 0.07, 0.11, 0.16, 0.20, 0.24, 0.28, 0.33, 0.37, 0.42,
+		0.46, 0.50, 0.54, 0.58, 0.63, 0.67, 0.74, 0.78, 0.83, 0.88,
+		0.92, 0.96,
+	])
+	t4.obstacles.assign([
+		{"t": 0.08, "lateral": -0.45, "kind": "rock"},
+		{"t": 0.34, "lateral": 0.42, "kind": "rock"},
+		{"t": 0.49, "lateral": -0.35, "kind": "buoy"},
+		{"t": 0.66, "lateral": 0.40, "kind": "rock"},
+		{"t": 0.91, "lateral": -0.42, "kind": "rock"},
+	])
+	t4.moving_hazards.assign([
+		# 3x Das Monster von Loch Ness (schwimmt quer über die Strecke!)
+		{"t": 0.18, "lateral": 0.0, "kind": "nessie", "span": 7.8, "speed": 1.15, "phase": 0.0},
+		{"t": 0.48, "lateral": 0.0, "kind": "nessie", "span": 8.2, "speed": 1.30, "phase": 2.1},
+		{"t": 0.76, "lateral": 0.0, "kind": "nessie", "span": 7.6, "speed": 1.25, "phase": 4.2},
+
+		# 6x Ausbrechende Lava-Geysire (versetzte Zyklen!)
+		{"t": 0.10, "lateral": 0.28, "kind": "lava_geyser", "span": 0.0, "speed": 0.20, "phase": 0.0},
+		{"t": 0.26, "lateral": -0.56, "kind": "lava_geyser", "span": 0.0, "speed": 0.22, "phase": 1.8},
+		{"t": 0.43, "lateral": -0.15, "kind": "lava_geyser", "span": 0.0, "speed": 0.21, "phase": 3.4},
+		{"t": 0.58, "lateral": 0.56, "kind": "lava_geyser", "span": 0.0, "speed": 0.22, "phase": 0.9},
+		{"t": 0.68, "lateral": -0.32, "kind": "lava_geyser", "span": 0.0, "speed": 0.20, "phase": 2.6},
+		{"t": 0.94, "lateral": 0.26, "kind": "lava_geyser", "span": 0.0, "speed": 0.24, "phase": 1.2},
+
+		# 3x Wandernde Strudel in kniffligen Kurven
+		{"t": 0.33, "lateral": 0.0, "kind": "whirlpool", "span": 6.8, "speed": 1.45, "phase": 0.5},
+		{"t": 0.65, "lateral": 0.0, "kind": "whirlpool", "span": 7.2, "speed": 1.55, "phase": 2.4},
+		{"t": 0.89, "lateral": 0.0, "kind": "whirlpool", "span": 6.5, "speed": 1.50, "phase": 4.1},
+	])
+
+	# Track 5: Wasserfall-Gipfel (~1750m) - Überkreuzungsfrei!
+	# Links/Nord um den Berg stetig hoch bis auf 42m, dann an der Süd/Ost-Seite über 3 steile 14m-Wasserfälle wieder runter!
+	var t5 = TrackDataScript.new(
+		"wasserfall_gipfel",
+		"Wasserfall-Gipfel",
+		"Abenteuer",
+		"Fahre um den Berg bis zum Gipfel hoch und stürze dich 3 steile Wasserfälle hinab!"
+	)
+	t5.has_elevation = true
+	t5.water_color = Color(0.10, 0.72, 0.88)
+	t5.deep_water_color = Color(0.04, 0.36, 0.58)
+	t5.sky_top_color = Color(0.14, 0.52, 0.94)
+	t5.sky_horizon_color = Color(0.84, 0.95, 1.0)
+	t5.track_width = 21.0
+	# Alle Waypoints liegen sauber auf y=0 für eine perfekte, überkreuzungsfreie 2D-Schleife;
+	# die exakte Höhe (inkl. scharfer Wasserfall-Klippen!) kommt aus t5.elevation_profile!
+	t5.waypoints.assign([
+		Vector3(0, 0, 0),          # 0: Start im Tal-See
+		Vector3(0, 0, -145),       # 1: Anfahrt Bergfuß
+		Vector3(25, 0, -290),      # 2: Aufstieg Westflanke
+		Vector3(145, 0, -395),     # 3: Aufstieg Nordwest
+		Vector3(310, 0, -375),     # 4: Aufstieg Nordost
+		Vector3(440, 0, -255),     # 5: Aufstieg Ostflanke
+		Vector3(465, 0, -90),      # 6: GIPFEL-PLATEAU (42m)
+		Vector3(395, 0, 65),       # 7: Nach Wasserfall 1 (28m)
+		Vector3(305, 0, 185),      # 8: Nach Wasserfall 2 (14m)
+		Vector3(165, 0, 235),      # 9: Nach Wasserfall 3 -> Tal-See (0m)
+		Vector3(30, 0, 175),       # 10: Endspurt im Tal-See
+		Vector3(-15, 0, 80),       # 11: Zielkurve
+	])
+	# Klares Terrassen-Höhenprofil:
+	# - 0.00..0.06: eben im Tal-See (0m)
+	# - 0.06..0.46: gleichmäßiger Aufstieg rund um den Berg (0m -> 42m)
+	# - 0.46..0.55: ebenes Gipfel-Plateau (42m)
+	# - 0.550->0.556: WASSERFALL 1 (scharfer 14m Absturz: 42m -> 28m!)
+	# - 0.556..0.66: ebene Terrasse 1 (28m)
+	# - 0.660->0.666: WASSERFALL 2 (scharfer 14m Absturz: 28m -> 14m!)
+	# - 0.666..0.77: ebene Terrasse 2 (14m)
+	# - 0.770->0.776: WASSERFALL 3 (scharfer 14m Absturz: 14m -> 0m direkt in den Tal-See!)
+	# - 0.776..1.00: eben im Tal-See (0m)
+	t5.elevation_profile.assign([
+		{"t": 0.000, "y": 0.0},
+		{"t": 0.060, "y": 0.0},
+		{"t": 0.460, "y": 42.0},
+		{"t": 0.550, "y": 42.0},
+		{"t": 0.556, "y": 28.0},
+		{"t": 0.660, "y": 28.0},
+		{"t": 0.666, "y": 14.0},
+		{"t": 0.770, "y": 14.0},
+		{"t": 0.776, "y": 0.0},
+		{"t": 1.000, "y": 0.0},
+	])
+	t5.waterfalls.assign([
+		{"t": 0.553, "top_y": 42.0, "bottom_y": 28.0},
+		{"t": 0.663, "top_y": 28.0, "bottom_y": 14.0},
+		{"t": 0.773, "top_y": 14.0, "bottom_y": 0.0},
+	])
+	t5.split_sections.assign([
+		{"t_start": 0.20, "t_end": 0.31, "extra_width": 15.0, "divider_width": 6.0},
+		{"t_start": 0.84, "t_end": 0.93, "extra_width": 16.0, "divider_width": 6.5},
+	])
+	t5.surface_zones.assign([
+		# Kräftige Strömungen helfen beim Bergauf-Fahren
+		{"t_start": 0.07, "t_end": 0.14, "lateral": 0.0, "width": 10.0, "kind": "fast"},
+		{"t_start": 0.22, "t_end": 0.29, "lateral": -0.56, "width": 8.5, "kind": "fast"},
+		{"t_start": 0.35, "t_end": 0.43, "lateral": 0.15, "width": 9.5, "kind": "fast"},
+		# Tempo-Strömung direkt vor jedem der 3 Wasserfälle für weite Sprünge!
+		{"t_start": 0.50, "t_end": 0.545, "lateral": 0.0, "width": 11.5, "kind": "fast"},
+		{"t_start": 0.61, "t_end": 0.655, "lateral": 0.0, "width": 11.5, "kind": "fast"},
+		{"t_start": 0.72, "t_end": 0.765, "lateral": 0.0, "width": 11.5, "kind": "fast"},
+		# Endspurt im Tal-See
+		{"t_start": 0.86, "t_end": 0.92, "lateral": 0.56, "width": 9.0, "kind": "fast"},
+		{"t_start": 0.86, "t_end": 0.91, "lateral": -0.56, "width": 9.0, "kind": "slow"},
+	])
+	t5.ramps.assign([
+		{"t": 0.16, "lateral": 0.0, "width": 7.0},
+		{"t": 0.47, "lateral": 0.0, "width": 7.5}, # Gipfel-Sprung!
+		{"t": 0.82, "lateral": 0.0, "width": 7.5},
+	])
+	t5.bubble_rows.assign([
+		0.03, 0.08, 0.13, 0.18, 0.23, 0.28, 0.33, 0.38, 0.43, 0.49,
+		0.59, 0.63, 0.70, 0.74, 0.81, 0.86, 0.91, 0.96,
+	])
+	t5.obstacles.assign([
+		{"t": 0.11, "lateral": 0.38, "kind": "rock"},
+		{"t": 0.26, "lateral": 0.52, "kind": "log"},
+		{"t": 0.39, "lateral": -0.35, "kind": "rock"},
+		{"t": 0.60, "lateral": -0.32, "kind": "buoy"},
+		{"t": 0.71, "lateral": 0.34, "kind": "rock"},
+		{"t": 0.88, "lateral": -0.45, "kind": "rock"},
+		{"t": 0.95, "lateral": 0.30, "kind": "buoy"},
+	])
+	t5.moving_hazards.assign([
+		{"t": 0.59, "lateral": 0.0, "kind": "whirlpool", "span": 6.5, "speed": 1.35, "phase": 0.4},
+		{"t": 0.81, "lateral": 0.0, "kind": "whirlpool", "span": 7.0, "speed": 1.45, "phase": 2.2},
+	])
+
+	tracks = [t1, t2, t3, t4, t5]
 
 
 func _setup_input_actions() -> void:
