@@ -4,6 +4,7 @@ const DuckDataScript = preload("res://scripts/data/duck_data.gd")
 const BoatDataScript = preload("res://scripts/data/boat_data.gd")
 const TrackDataScript = preload("res://scripts/data/track_data.gd")
 
+const GAME_VERSION: String = "0.2"
 const TOTAL_LAPS: int = 3
 const TOTAL_RACERS: int = 12
 const MAX_ENERGY: float = 100.0

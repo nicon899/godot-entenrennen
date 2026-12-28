@@ -8,6 +8,7 @@ signal room_created(room_code: String)
 signal connection_status_changed(status_text: String)
 signal lobby_updated()
 signal race_starting(config: Dictionary)
+signal all_players_loaded()
 signal connection_failed(reason: String)
 signal host_disconnected()
 signal player_left_mid_race(peer_id: int, player_name: String)
@@ -39,8 +40,12 @@ var room_code: String = ""
 var local_player_name: String = ""
 var ai_count: int = 6 # Freely selectable by host (0 .. MAX_PLAYERS - human_count)
 
-# Lobby roster: peer_id (int) -> { "name": String, "duck_index": int, "boat_index": int }
+# Lobby roster: peer_id (int) -> { "name": String, "duck_index": int, "boat_index": int, "ready": bool }
 var players: Dictionary = {}
+var local_ready: bool = false
+var _loaded_peers: Dictionary = {}
+var _race_sync_started: bool = false
+var _load_wait_timer: float = 0.0
 
 # Optional custom TURN server (e.g. Cloudflare Realtime TURN or Metered.ca for strict mobile NATs)
 var custom_turn_url: String = ""
@@ -154,10 +159,12 @@ func host_room(player_name: String) -> bool:
 	multiplayer.multiplayer_peer = _rtc_peer
 
 	players.clear()
+	local_ready = true
 	players[1] = {
 		"name": local_player_name,
 		"duck_index": GameData.selected_duck_index,
 		"boat_index": GameData.selected_boat_index,
+		"ready": true,
 	}
 
 	_refill_host_offers()
@@ -194,6 +201,7 @@ func join_room(code_input: String, player_name: String) -> bool:
 	_info_hash = INFO_HASH_PREFIX + room_code
 	_local_tracker_id = _generate_tracker_peer_id()
 	players.clear()
+	local_ready = false
 
 	_connect_trackers()
 	emit_signal("connection_status_changed", "Suche Raum %s..." % room_code)
@@ -216,6 +224,10 @@ func leave_room() -> void:
 	room_code = ""
 	_info_hash = ""
 	players.clear()
+	local_ready = false
+	_loaded_peers.clear()
+	_race_sync_started = false
+	_load_wait_timer = 0.0
 	_handshake_complete = false
 	_in_race = false
 	_join_timer = 0.0
@@ -232,13 +244,42 @@ func update_local_selection() -> void:
 		"name": local_player_name,
 		"duck_index": GameData.selected_duck_index,
 		"boat_index": GameData.selected_boat_index,
+		"ready": true if _is_host_role else local_ready,
 	}
 	if _is_host_role:
 		players[1] = entry
 		_broadcast_lobby_state()
 		emit_signal("lobby_updated")
 	elif _handshake_complete and multiplayer.multiplayer_peer != null:
-		_rpc_submit_player_info.rpc_id(1, entry["name"], entry["duck_index"], entry["boat_index"])
+		_rpc_submit_player_info.rpc_id(1, entry["name"], entry["duck_index"], entry["boat_index"], local_ready)
+
+
+func toggle_local_ready() -> void:
+	if not is_multiplayer or _is_host_role:
+		return
+	local_ready = not local_ready
+	if _handshake_complete and multiplayer.multiplayer_peer != null:
+		_rpc_set_ready.rpc_id(1, local_ready)
+	emit_signal("lobby_updated")
+
+
+func get_ready_counts() -> Dictionary:
+	var guest_total := 0
+	var guest_ready := 0
+	for pid in players.keys():
+		if int(pid) == 1:
+			continue
+		guest_total += 1
+		if bool(players[pid].get("ready", false)):
+			guest_ready += 1
+	return {"ready": guest_ready, "total": guest_total}
+
+
+func can_host_start_race() -> bool:
+	if not is_multiplayer or not _is_host_role:
+		return false
+	var counts := get_ready_counts()
+	return counts["ready"] == counts["total"]
 
 
 func update_host_lobby_settings() -> void:
@@ -251,7 +292,12 @@ func update_host_lobby_settings() -> void:
 func start_multiplayer_race() -> void:
 	if not is_multiplayer or not _is_host_role:
 		return
+	if not can_host_start_race():
+		return
 	_in_race = true
+	_loaded_peers.clear()
+	_race_sync_started = false
+	_load_wait_timer = 8.0
 	var race_config := {
 		"track_index": GameData.selected_track_index,
 		"ai_difficulty": GameData.selected_ai_difficulty,
@@ -262,9 +308,34 @@ func start_multiplayer_race() -> void:
 	_rpc_begin_race.rpc(race_config)
 
 
+func notify_race_scene_loaded() -> void:
+	if not is_multiplayer:
+		return
+	if _is_host_role:
+		_mark_peer_loaded(1)
+	elif multiplayer.multiplayer_peer != null:
+		_rpc_notify_scene_loaded.rpc_id(1)
+
+
+func _mark_peer_loaded(pid: int) -> void:
+	if not _is_host_role or _race_sync_started:
+		return
+	_loaded_peers[pid] = true
+	for expected_pid in players.keys():
+		if not _loaded_peers.has(int(expected_pid)):
+			return
+	_race_sync_started = true
+	_rpc_all_players_loaded.rpc()
+
+
 func return_to_lobby_after_race() -> void:
 	_in_race = false
+	_loaded_peers.clear()
+	_race_sync_started = false
 	if is_multiplayer and _is_host_role:
+		for pid in players.keys():
+			players[pid]["ready"] = (int(pid) == 1)
+		_broadcast_lobby_state()
 		_refill_host_offers()
 
 
@@ -281,6 +352,11 @@ func _process(delta: float) -> void:
 
 	if _is_host_role:
 		_poll_host_offers(delta)
+		if _in_race and not _race_sync_started and _load_wait_timer > 0.0:
+			_load_wait_timer -= delta
+			if _load_wait_timer <= 0.0:
+				_race_sync_started = true
+				_rpc_all_players_loaded.rpc()
 	else:
 		_poll_client_join(delta)
 
@@ -627,6 +703,7 @@ func _on_mp_peer_connected(peer_id: int) -> void:
 				"name": "Spieler %d" % peer_id,
 				"duck_index": peer_id % GameData.ducks.size(),
 				"boat_index": peer_id % GameData.boats.size(),
+				"ready": false,
 			}
 		ai_count = get_effective_ai_count()
 		_broadcast_lobby_state()
@@ -637,6 +714,7 @@ func _on_mp_peer_disconnected(peer_id: int) -> void:
 	if _is_host_role:
 		var p_name := String(players.get(peer_id, {}).get("name", "Spieler"))
 		players.erase(peer_id)
+		_loaded_peers.erase(peer_id)
 		if _peer_connections.has(peer_id):
 			_peer_connections[peer_id].close()
 			_peer_connections.erase(peer_id)
@@ -644,6 +722,8 @@ func _on_mp_peer_disconnected(peer_id: int) -> void:
 		emit_signal("lobby_updated")
 		if _in_race:
 			emit_signal("player_left_mid_race", peer_id, p_name)
+			if not _race_sync_started:
+				_mark_peer_loaded(1)
 		else:
 			_refill_host_offers()
 
@@ -652,7 +732,7 @@ func _on_mp_connected_to_server() -> void:
 	_handshake_complete = true
 	_close_trackers() # Client no longer needs signaling trackers once connected
 	emit_signal("connection_status_changed", "Verbunden mit Raum %s!" % room_code)
-	_rpc_submit_player_info.rpc_id(1, local_player_name, GameData.selected_duck_index, GameData.selected_boat_index)
+	_rpc_submit_player_info.rpc_id(1, local_player_name, GameData.selected_duck_index, GameData.selected_boat_index, local_ready)
 
 
 func _on_mp_connection_failed() -> void:
@@ -670,7 +750,7 @@ func _on_mp_server_disconnected() -> void:
 # --- Lobby RPCs ---
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_submit_player_info(p_name: String, duck_idx: int, boat_idx: int) -> void:
+func _rpc_submit_player_info(p_name: String, duck_idx: int, boat_idx: int, is_ready: bool) -> void:
 	if not _is_host_role:
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -683,9 +763,37 @@ func _rpc_submit_player_info(p_name: String, duck_idx: int, boat_idx: int) -> vo
 		"name": safe_name,
 		"duck_index": clampi(duck_idx, 0, GameData.ducks.size() - 1),
 		"boat_index": clampi(boat_idx, 0, GameData.boats.size() - 1),
+		"ready": is_ready,
 	}
 	_broadcast_lobby_state()
 	emit_signal("lobby_updated")
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_set_ready(is_ready: bool) -> void:
+	if not _is_host_role:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if sender <= 0 or not players.has(sender):
+		return
+	players[sender]["ready"] = is_ready
+	_broadcast_lobby_state()
+	emit_signal("lobby_updated")
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_notify_scene_loaded() -> void:
+	if not _is_host_role:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if sender > 0:
+		_mark_peer_loaded(sender)
+
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_all_players_loaded() -> void:
+	_race_sync_started = true
+	emit_signal("all_players_loaded")
 
 
 func _broadcast_lobby_state() -> void:

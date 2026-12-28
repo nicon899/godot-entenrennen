@@ -35,6 +35,7 @@ var _track_desc_lbl: Label
 
 var _diff_buttons: Array[Button] = []
 var _ai_desc_lbl: Label
+var _bottom_action_row: HBoxContainer
 
 # Online Multiplayer Lobby UI
 var _mp_panel: PanelContainer
@@ -49,6 +50,7 @@ var _mp_players_lbl: Label
 var _mp_ai_minus_btn: Button
 var _mp_ai_plus_btn: Button
 var _mp_ai_count_lbl: Label
+var _mp_ready_btn: Button
 var _mp_start_race_btn: Button
 var _mp_wait_lbl: Label
 var _mp_turn_box: VBoxContainer
@@ -273,6 +275,14 @@ func _build_menu_ui() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	canvas.add_child(root)
 
+	# --- Version Label (Top-Left, small semi-transparent white) ---
+	var ver_lbl := Label.new()
+	ver_lbl.text = "v" + GameData.GAME_VERSION
+	ver_lbl.position = Vector2(12, 6)
+	ver_lbl.add_theme_font_size_override("font_size", 12)
+	ver_lbl.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.62))
+	root.add_child(ver_lbl)
+
 	# --- Playful Game Logo (Top-Left, floating over water) ---
 	var logo_vbox := VBoxContainer.new()
 	logo_vbox.position = Vector2(32, 22)
@@ -419,9 +429,9 @@ func _build_menu_ui() -> void:
 	vbox.add_child(spacer)
 
 	# --- Action Buttons (Solo + Online Multiplayer) ---
-	var btn_row := HBoxContainer.new()
-	btn_row.add_theme_constant_override("separation", 10)
-	vbox.add_child(btn_row)
+	_bottom_action_row = HBoxContainer.new()
+	_bottom_action_row.add_theme_constant_override("separation", 10)
+	vbox.add_child(_bottom_action_row)
 
 	var start_btn := Button.new()
 	start_btn.text = "Los geht's!"
@@ -435,7 +445,7 @@ func _build_menu_ui() -> void:
 	start_btn.add_theme_stylebox_override("hover", _make_btn_style(COL_GOLD.lightened(0.12), COL_GOLD_DARK, 14, 4))
 	start_btn.add_theme_stylebox_override("pressed", _make_btn_style(COL_GOLD.darkened(0.06), COL_GOLD_DARK, 14, 2))
 	start_btn.pressed.connect(_on_start_pressed)
-	btn_row.add_child(start_btn)
+	_bottom_action_row.add_child(start_btn)
 
 	var online_btn := Button.new()
 	online_btn.text = "Online"
@@ -448,7 +458,7 @@ func _build_menu_ui() -> void:
 	online_btn.add_theme_stylebox_override("hover", _make_btn_style(COL_OCEAN.lightened(0.10), COL_OCEAN_DARK, 14, 4))
 	online_btn.add_theme_stylebox_override("pressed", _make_btn_style(COL_OCEAN_DARK, COL_OCEAN_DARK, 14, 2))
 	online_btn.pressed.connect(_open_mp_panel)
-	btn_row.add_child(online_btn)
+	_bottom_action_row.add_child(online_btn)
 
 	_build_multiplayer_panel(root)
 
@@ -616,8 +626,19 @@ func _build_multiplayer_panel(root: Control) -> void:
 	_mp_ai_plus_btn = _make_arrow_btn("+", func(): _change_mp_ai_count(1))
 	ai_row.add_child(_mp_ai_plus_btn)
 
-	_mp_wait_lbl = _make_body("Warte darauf, dass der Host das Rennen startet... (Du kannst rechts Ente & Boot wechseln!)", 12, COL_MUTED)
+	_mp_wait_lbl = _make_body("Klicke auf 'Bereit', sobald du deine Ente & dein Boot gewählt hast!", 12, COL_MUTED)
 	_mp_lobby_box.add_child(_mp_wait_lbl)
+
+	_mp_ready_btn = Button.new()
+	_mp_ready_btn.text = "Bereit!"
+	_mp_ready_btn.custom_minimum_size = Vector2(0, 42)
+	_mp_ready_btn.add_theme_font_size_override("font_size", 17)
+	_mp_ready_btn.add_theme_color_override("font_color", COL_NAVY)
+	_mp_ready_btn.add_theme_color_override("font_hover_color", COL_NAVY)
+	_mp_ready_btn.add_theme_stylebox_override("normal", _make_btn_style(COL_GOLD, COL_GOLD_DARK, 12, 4))
+	_mp_ready_btn.add_theme_stylebox_override("hover", _make_btn_style(COL_GOLD.lightened(0.10), COL_GOLD_DARK, 12, 4))
+	_mp_ready_btn.pressed.connect(_on_mp_ready_pressed)
+	_mp_lobby_box.add_child(_mp_ready_btn)
 
 	_mp_start_race_btn = Button.new()
 	_mp_start_race_btn.text = "Online-Rennen starten!"
@@ -625,8 +646,10 @@ func _build_multiplayer_panel(root: Control) -> void:
 	_mp_start_race_btn.add_theme_font_size_override("font_size", 17)
 	_mp_start_race_btn.add_theme_color_override("font_color", COL_NAVY)
 	_mp_start_race_btn.add_theme_color_override("font_hover_color", COL_NAVY)
+	_mp_start_race_btn.add_theme_color_override("font_disabled_color", Color(0.45, 0.50, 0.56))
 	_mp_start_race_btn.add_theme_stylebox_override("normal", _make_btn_style(COL_GOLD, COL_GOLD_DARK, 12, 4))
 	_mp_start_race_btn.add_theme_stylebox_override("hover", _make_btn_style(COL_GOLD.lightened(0.10), COL_GOLD_DARK, 12, 4))
+	_mp_start_race_btn.add_theme_stylebox_override("disabled", _make_btn_style(Color(0.86, 0.85, 0.81), COL_CARD_BORDER, 12, 2))
 	_mp_start_race_btn.pressed.connect(_on_mp_start_race_pressed)
 	_mp_lobby_box.add_child(_mp_start_race_btn)
 
@@ -728,6 +751,11 @@ func _change_mp_ai_count(delta_val: int) -> void:
 	_refresh_mp_ui()
 
 
+func _on_mp_ready_pressed() -> void:
+	NetworkManager.toggle_local_ready()
+	_refresh_mp_ui()
+
+
 func _on_mp_start_race_pressed() -> void:
 	NetworkManager.start_multiplayer_race()
 
@@ -778,6 +806,8 @@ func _refresh_mp_ui() -> void:
 	var in_room := NetworkManager.is_multiplayer
 	_mp_setup_box.visible = not in_room
 	_mp_lobby_box.visible = in_room
+	if _bottom_action_row:
+		_bottom_action_row.visible = not in_room
 	if not in_room:
 		return
 
@@ -791,8 +821,34 @@ func _refresh_mp_ui() -> void:
 	_mp_ai_plus_btn.visible = am_host
 	_mp_ai_minus_btn.disabled = (eff_ai <= 0)
 	_mp_ai_plus_btn.disabled = (eff_ai >= max_ai)
+
 	_mp_start_race_btn.visible = am_host
+	_mp_ready_btn.visible = not am_host
 	_mp_wait_lbl.visible = not am_host
+
+	if am_host:
+		var counts := NetworkManager.get_ready_counts()
+		var can_start := NetworkManager.can_host_start_race()
+		_mp_start_race_btn.disabled = not can_start
+		if can_start:
+			_mp_start_race_btn.text = "Online-Rennen starten!"
+		else:
+			_mp_start_race_btn.text = "Warte auf Bereit (%d/%d)..." % [counts["ready"], counts["total"]]
+	else:
+		if NetworkManager.local_ready:
+			_mp_ready_btn.text = "✓ Bereit! (klicken zum Abbrechen)"
+			_mp_ready_btn.add_theme_color_override("font_color", Color.WHITE)
+			_mp_ready_btn.add_theme_color_override("font_hover_color", Color.WHITE)
+			_mp_ready_btn.add_theme_stylebox_override("normal", _make_btn_style(Color(0.16, 0.72, 0.36), Color(0.10, 0.50, 0.24), 12, 4))
+			_mp_ready_btn.add_theme_stylebox_override("hover", _make_btn_style(Color(0.20, 0.78, 0.42), Color(0.10, 0.50, 0.24), 12, 4))
+			_mp_wait_lbl.text = "Du bist bereit! Warte darauf, dass der Host startet..."
+		else:
+			_mp_ready_btn.text = "Bereit!"
+			_mp_ready_btn.add_theme_color_override("font_color", COL_NAVY)
+			_mp_ready_btn.add_theme_color_override("font_hover_color", COL_NAVY)
+			_mp_ready_btn.add_theme_stylebox_override("normal", _make_btn_style(COL_GOLD, COL_GOLD_DARK, 12, 4))
+			_mp_ready_btn.add_theme_stylebox_override("hover", _make_btn_style(COL_GOLD.lightened(0.10), COL_GOLD_DARK, 12, 4))
+			_mp_wait_lbl.text = "Wähle rechts deine Ente & dein Boot und klicke dann auf 'Bereit!'."
 
 	var my_id := multiplayer.get_unique_id() if multiplayer.multiplayer_peer != null else 1
 	var peer_ids: Array = NetworkManager.players.keys()
@@ -802,9 +858,9 @@ func _refresh_mp_ui() -> void:
 		var info: Dictionary = NetworkManager.players[pid]
 		var d_idx := clampi(int(info.get("duck_index", 0)), 0, GameData.ducks.size() - 1)
 		var b_idx := clampi(int(info.get("boat_index", 0)), 0, GameData.boats.size() - 1)
-		var role_tag := ""
-		if int(pid) == 1:
-			role_tag += " [Host]"
+		var is_p_host := (int(pid) == 1)
+		var is_p_ready := true if is_p_host else bool(info.get("ready", false))
+		var role_tag := " [Host]" if is_p_host else (" [✓ Bereit]" if is_p_ready else " [wartet...]")
 		if int(pid) == my_id:
 			role_tag += " (Du)"
 		lines.append("• %s%s\n   %s · %s" % [

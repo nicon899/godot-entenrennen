@@ -4,8 +4,8 @@ const TrackBuilderScript = preload("res://scripts/race/track_builder.gd")
 const RacerScript = preload("res://scripts/gameplay/racer.gd")
 const ProjectileScript = preload("res://scripts/gameplay/projectile.gd")
 
-const SNAPSHOT_INTERVAL: float = 0.05 # 20 Hz state sync
-const INPUT_SEND_INTERVAL: float = 0.05 # 20 Hz client input sync
+const SNAPSHOT_INTERVAL: float = 0.033 # 30 Hz state sync
+const INPUT_SEND_INTERVAL: float = 0.033 # 30 Hz client input sync
 
 const EXTRA_AI_NAMES: Array[String] = [
 	"Graf Schnabel",
@@ -25,11 +25,14 @@ var _player_racer = null
 var _projectiles_root: Node3D
 
 var _countdown_timer: float = 3.5
+var _waiting_for_players: bool = false
 var _race_running: bool = false
 var _race_time: float = 0.0
 var _paused: bool = false
 var _snapshot_accum: float = 0.0
 var _input_accum: float = 0.0
+var _last_sent_throttle: float = 0.0
+var _last_sent_steer: float = 0.0
 var _local_finish_shown: bool = false
 
 
@@ -48,12 +51,16 @@ func _ready() -> void:
 	_snap_camera_to_player()
 
 	if NetworkManager.is_multiplayer:
+		_waiting_for_players = true
 		NetworkManager.host_disconnected.connect(_on_host_disconnected)
 		NetworkManager.player_left_mid_race.connect(_on_player_left_mid_race)
 		NetworkManager.race_starting.connect(_on_rematch_starting)
+		NetworkManager.all_players_loaded.connect(_on_all_players_loaded)
 
 	if hud:
 		hud.set_track_name(track_data.display_name)
+		if _waiting_for_players:
+			hud.show_countdown("...")
 		hud.restart_requested.connect(_on_restart_requested)
 		hud.menu_requested.connect(_on_menu_requested)
 		hud.resume_requested.connect(_on_resume_requested)
@@ -62,6 +69,18 @@ func _ready() -> void:
 		hud.touch_simple_shot.connect(func(): _trigger_local_action("shoot_simple"))
 		hud.touch_homing_shot.connect(func(): _trigger_local_action("shoot_homing"))
 		hud.touch_special.connect(func(): _trigger_local_action("special"))
+
+	if NetworkManager.is_multiplayer:
+		call_deferred("_notify_loaded_deferred")
+
+
+func _notify_loaded_deferred() -> void:
+	NetworkManager.notify_race_scene_loaded()
+
+
+func _on_all_players_loaded() -> void:
+	_waiting_for_players = false
+	_countdown_timer = 3.5
 
 
 func _register_soap_bubbles() -> void:
@@ -242,9 +261,25 @@ func _process(delta: float) -> void:
 	if _paused and not NetworkManager.is_multiplayer:
 		return
 
-	if not _race_running:
-		_countdown_timer -= delta
+	if _waiting_for_players:
 		if hud:
+			hud.show_countdown("...")
+		_update_camera(delta)
+		_update_hud()
+		return
+
+	if not _race_running:
+		if NetworkManager.is_host():
+			_countdown_timer -= delta
+			if _countdown_timer <= 0.0:
+				if NetworkManager.is_multiplayer:
+					_rpc_start_race.rpc()
+				else:
+					_start_race()
+		else:
+			_countdown_timer = maxf(0.0, _countdown_timer - delta)
+
+		if hud and not _race_running:
 			if _countdown_timer > 2.5:
 				hud.show_countdown("3")
 			elif _countdown_timer > 1.5:
@@ -253,11 +288,12 @@ func _process(delta: float) -> void:
 				hud.show_countdown("1")
 			else:
 				hud.show_countdown("LOS!")
-		if _countdown_timer <= 0.0 and NetworkManager.is_host():
-			if NetworkManager.is_multiplayer:
-				_rpc_start_race.rpc()
-			else:
-				_start_race()
+
+		if NetworkManager.is_multiplayer and NetworkManager.is_host():
+			_snapshot_accum += delta
+			if _snapshot_accum >= SNAPSHOT_INTERVAL:
+				_snapshot_accum = 0.0
+				_send_host_snapshot()
 	else:
 		if NetworkManager.is_host():
 			_race_time += delta
@@ -287,18 +323,22 @@ func _process_client_input(delta: float) -> void:
 	if Input.is_action_just_pressed("shoot_simple"):
 		_rpc_trigger_action.rpc_id(1, "shoot_simple")
 
+	var throttle := Input.get_axis("brake", "accelerate")
+	var steer := Input.get_axis("steer_right", "steer_left")
+	if _player_racer.touch_active:
+		if absf(_player_racer.touch_steer) > 0.02:
+			steer = clampf(_player_racer.touch_steer, -1.0, 1.0)
+		if _player_racer.touch_brake:
+			throttle = -1.0
+		elif _player_racer.touch_auto_gas and absf(throttle) < 0.05:
+			throttle = 1.0
+
 	_input_accum += delta
-	if _input_accum >= INPUT_SEND_INTERVAL:
+	var changed := absf(throttle - _last_sent_throttle) > 0.05 or absf(steer - _last_sent_steer) > 0.05
+	if changed or _input_accum >= INPUT_SEND_INTERVAL:
 		_input_accum = 0.0
-		var throttle := Input.get_axis("brake", "accelerate")
-		var steer := Input.get_axis("steer_right", "steer_left")
-		if _player_racer.touch_active:
-			if absf(_player_racer.touch_steer) > 0.02:
-				steer = clampf(_player_racer.touch_steer, -1.0, 1.0)
-			if _player_racer.touch_brake:
-				throttle = -1.0
-			elif _player_racer.touch_auto_gas and absf(throttle) < 0.05:
-				throttle = 1.0
+		_last_sent_throttle = throttle
+		_last_sent_steer = steer
 		_rpc_submit_input.rpc_id(1, throttle, steer)
 
 
@@ -307,17 +347,23 @@ func _send_host_snapshot() -> void:
 	states.resize(_racers.size())
 	for i in range(_racers.size()):
 		states[i] = _racers[i].get_net_state()
-	_rpc_sync_snapshot.rpc(_race_time, states)
+	_rpc_sync_snapshot.rpc(_race_time, _race_running, _countdown_timer, states)
 
 
 @rpc("authority", "call_local", "reliable")
 func _rpc_start_race() -> void:
+	_waiting_for_players = false
 	_start_race()
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")
-func _rpc_sync_snapshot(host_time: float, states: Array) -> void:
+func _rpc_sync_snapshot(host_time: float, host_running: bool, host_countdown: float, states: Array) -> void:
 	_race_time = host_time
+	_countdown_timer = host_countdown
+	if _waiting_for_players:
+		_waiting_for_players = false
+	if host_running and not _race_running:
+		_start_race()
 	var count := mini(_racers.size(), states.size())
 	for i in range(count):
 		_racers[i].apply_net_state(states[i])
@@ -669,3 +715,5 @@ func _exit_tree() -> void:
 		NetworkManager.player_left_mid_race.disconnect(_on_player_left_mid_race)
 	if NetworkManager.race_starting.is_connected(_on_rematch_starting):
 		NetworkManager.race_starting.disconnect(_on_rematch_starting)
+	if NetworkManager.all_players_loaded.is_connected(_on_all_players_loaded):
+		NetworkManager.all_players_loaded.disconnect(_on_all_players_loaded)
